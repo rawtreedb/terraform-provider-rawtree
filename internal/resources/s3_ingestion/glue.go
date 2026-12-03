@@ -42,15 +42,13 @@ func uploadGlueScript(ctx context.Context, s3Client *s3.Client, bucket, key stri
 	return fmt.Errorf("script uploaded but HeadObject verification failed after 5 attempts for s3://%s/%s", bucket, key)
 }
 
-// createGlueJob creates an AWS Glue job for batch S3 ingestion.
-func createGlueJob(ctx context.Context, glueClient *glue.Client, jobName, roleARN, scriptBucket, scriptKey string, params map[string]string) error {
+// glueJobDefinition is the definition of the batch job, for create and for update.
+func glueJobDefinition(roleARN, scriptBucket, scriptKey string, params map[string]string) *gluetypes.JobUpdate {
 	defaultArgs := make(map[string]string)
 	for k, v := range params {
 		defaultArgs["--"+k] = v
 	}
-
-	_, err := glueClient.CreateJob(ctx, &glue.CreateJobInput{
-		Name: aws.String(jobName),
+	return &gluetypes.JobUpdate{
 		Role: aws.String(roleARN),
 		Command: &gluetypes.JobCommand{
 			Name:           aws.String("pythonshell"),
@@ -62,6 +60,34 @@ func createGlueJob(ctx context.Context, glueClient *glue.Client, jobName, roleAR
 		MaxCapacity:      aws.Float64(0.0625), // 1/16 DPU for Python Shell.
 		MaxRetries:       0,
 		Timeout:          aws.Int32(480), // 8 hours max.
+	}
+}
+
+// updateGlueJob replaces the definition of the job. UpdateJob resets each
+// field that the request does not set, so it sends the full definition.
+func updateGlueJob(ctx context.Context, glueClient *glue.Client, jobName, roleARN, scriptBucket, scriptKey string, params map[string]string) error {
+	_, err := glueClient.UpdateJob(ctx, &glue.UpdateJobInput{
+		JobName:   aws.String(jobName),
+		JobUpdate: glueJobDefinition(roleARN, scriptBucket, scriptKey, params),
+	})
+	if err != nil {
+		return fmt.Errorf("updating Glue job: %w", err)
+	}
+	return nil
+}
+
+// createGlueJob creates an AWS Glue job for batch S3 ingestion.
+func createGlueJob(ctx context.Context, glueClient *glue.Client, jobName, roleARN, scriptBucket, scriptKey string, params map[string]string) error {
+	def := glueJobDefinition(roleARN, scriptBucket, scriptKey, params)
+	_, err := glueClient.CreateJob(ctx, &glue.CreateJobInput{
+		Name:             aws.String(jobName),
+		Role:             def.Role,
+		Command:          def.Command,
+		DefaultArguments: def.DefaultArguments,
+		GlueVersion:      def.GlueVersion,
+		MaxCapacity:      def.MaxCapacity,
+		MaxRetries:       def.MaxRetries,
+		Timeout:          def.Timeout,
 		Tags: map[string]string{
 			"managed-by": "terraform-provider-rawtree",
 		},

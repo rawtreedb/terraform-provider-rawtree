@@ -133,11 +133,12 @@ func TestAccS3Ingestion_updateTable(t *testing.T) {
 					testAccCheckRawtreeHasData(tableName1, 10),
 				),
 			},
-			// Step 2: Update table name — only Lambda env vars change, no new Glue job.
+			// Step 2: Update table name. The Lambda and the Glue job get the new table; no Glue run starts.
 			{
 				Config: testAccS3IngestionConfig(tableName2, bucket, "json", "", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("rawtree_s3_ingestion.test", "table", tableName2),
+					testAccCheckGlueJobArgument("rawtree_s3_ingestion.test", "--TABLE", tableName2),
 				),
 			},
 		},
@@ -265,6 +266,29 @@ func testAccCheckGlueJobSucceeded(resourceName string) resource.TestCheckFunc {
 }
 
 // testAccCheckRawtreeHasData queries Rawtree and verifies the table has the expected number of rows.
+// testAccCheckGlueJobArgument verifies a default argument of the Glue job.
+func testAccCheckGlueJobArgument(resourceName, name, want string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", resourceName)
+		}
+		ctx := context.Background()
+		awsCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(testRegion))
+		if err != nil {
+			return fmt.Errorf("loading AWS config: %w", err)
+		}
+		out, err := glue.NewFromConfig(awsCfg).GetJob(ctx, &glue.GetJobInput{JobName: aws.String(rs.Primary.Attributes["glue_job_name"])})
+		if err != nil {
+			return fmt.Errorf("getting Glue job: %w", err)
+		}
+		if got := out.Job.DefaultArguments[name]; got != want {
+			return fmt.Errorf("Glue job argument %s = %q, want %q", name, got, want)
+		}
+		return nil
+	}
+}
+
 func testAccCheckRawtreeHasData(tableName string, expectedRows int) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
 		apiURL := os.Getenv("RAWTREE_API_URL")
