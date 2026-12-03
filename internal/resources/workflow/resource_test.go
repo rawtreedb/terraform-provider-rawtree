@@ -39,8 +39,8 @@ type fakeResponse struct {
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if got := r.Header.Get("Authorization"); got != "Bearer rt_test" {
-		f.t.Errorf("Authorization = %q", got)
+	if r.Header.Get("Authorization") != "Bearer rt_test" || r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
+		f.t.Errorf("headers: %v", r.Header)
 	}
 	c := call{Method: r.Method, Path: r.URL.Path}
 	if data, _ := io.ReadAll(r.Body); len(data) > 0 {
@@ -54,6 +54,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := f.responses[0]
 	f.responses = f.responses[1:]
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(resp.status)
 	_, _ = io.WriteString(w, resp.body)
 }

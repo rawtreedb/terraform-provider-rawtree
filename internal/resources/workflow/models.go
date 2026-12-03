@@ -42,7 +42,7 @@ type slackSinkModel struct {
 	ChannelName   types.String `tfsdk:"channel_name"`
 }
 
-// apiWorkflow is the WorkflowItem response.
+// apiWorkflow is the rawtree.WorkflowItem response, with each rawtree.SinkView in one struct.
 type apiWorkflow struct {
 	ID          string       `json:"id"`
 	Name        string       `json:"name"`
