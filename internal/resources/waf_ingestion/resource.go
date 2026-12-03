@@ -69,12 +69,17 @@ func (r *WafIngestionResource) ModifyPlan(ctx context.Context, req resource.Modi
 	// the attribute is not set, and the provider default may have changed.
 	var configDatabase types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("database"), &configDatabase)...)
-	database := r.client.DatabaseOr(configDatabase.ValueString())
-	plan.Database = types.StringValue(database)
-	table := plan.Table.ValueString()
+	// A database that another resource sets in this apply is not known yet,
+	// and the endpoint URL depends on it.
+	plan.Database = types.StringUnknown()
+	plan.EndpointURL = types.StringUnknown()
+	if !configDatabase.IsUnknown() {
+		database := r.client.DatabaseOr(configDatabase.ValueString())
+		plan.Database = types.StringValue(database)
+		plan.EndpointURL = types.StringValue(r.client.TableURL(database, plan.Table.ValueString(), url.Values{"transform": {"firehose"}}))
+	}
 
 	plan.APIURL = types.StringValue(r.client.APIURL)
-	plan.EndpointURL = types.StringValue(r.client.TableURL(database, table, url.Values{"transform": {"firehose"}}))
 	plan.APIKeyHash = types.StringValue(util.HashString(r.client.APIKey))
 
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)

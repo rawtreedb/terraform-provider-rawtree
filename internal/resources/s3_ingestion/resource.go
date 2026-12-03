@@ -66,7 +66,8 @@ func (r *S3IngestionResource) Configure(_ context.Context, req resource.Configur
 
 // ModifyPlan sets the provider-derived attributes from the current provider
 // config, so a changed API URL, API key or database triggers an Update of the
-// Lambda function. Update does not change the Glue job.
+// Lambda function and the Glue job. Read keeps the last-applied values in
+// state, so the plan shows the difference.
 func (r *S3IngestionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || r.client == nil {
 		return
@@ -80,7 +81,11 @@ func (r *S3IngestionResource) ModifyPlan(ctx context.Context, req resource.Modif
 		return
 	}
 
-	plan.Database = types.StringValue(r.client.DatabaseOr(configDatabase.ValueString()))
+	// A database that another resource sets in this apply is not known yet.
+	plan.Database = types.StringUnknown()
+	if !configDatabase.IsUnknown() {
+		plan.Database = types.StringValue(r.client.DatabaseOr(configDatabase.ValueString()))
+	}
 	plan.APIURL = types.StringValue(r.client.APIURL)
 	plan.APIKeyHash = types.StringValue(util.HashString(r.client.APIKey))
 
@@ -160,20 +165,7 @@ func (r *S3IngestionResource) Create(ctx context.Context, req resource.CreateReq
 
 	ingestEndpoint := r.client.TableURL("", table, nil) // the scripts add database= next to url=
 
-	glueParams := map[string]string{
-		"BUCKET":          bucket,
-		"PREFIX":          prefix,
-		"FILE_PATTERN":    filePattern,
-		"FORMAT":          format,
-		"API_URL":         r.client.APIURL,
-		"API_KEY":         r.client.APIKey,
-		"TABLE":           table,
-		"INGEST_ENDPOINT": ingestEndpoint,
-		"DATABASE":        database,
-		"CONCURRENCY":     "10",
-	}
-
-	if err := createGlueJob(ctx, glueClient, glueJobName, glueRoleARN, scriptBucket, scriptKey, glueParams); err != nil {
+	if err := createGlueJob(ctx, glueClient, glueJobName, glueRoleARN, scriptBucket, scriptKey, r.glueParams(plan, database)); err != nil {
 		resp.Diagnostics.AddError("Failed to create Glue job", err.Error())
 		return
 	}
@@ -261,6 +253,22 @@ func (r *S3IngestionResource) Create(ctx context.Context, req resource.CreateReq
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// glueParams are the arguments of the Glue job, for create and for update.
+func (r *S3IngestionResource) glueParams(plan S3IngestionModel, database string) map[string]string {
+	return map[string]string{
+		"BUCKET":          plan.Bucket.ValueString(),
+		"PREFIX":          plan.Prefix.ValueString(),
+		"FILE_PATTERN":    plan.FilePattern.ValueString(),
+		"FORMAT":          plan.Format.ValueString(),
+		"API_URL":         r.client.APIURL,
+		"API_KEY":         r.client.APIKey,
+		"TABLE":           plan.Table.ValueString(),
+		"INGEST_ENDPOINT": r.client.TableURL("", plan.Table.ValueString(), nil), // the scripts add database= next to url=
+		"DATABASE":        database,
+		"CONCURRENCY":     "10",
+	}
+}
+
 func (r *S3IngestionResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var data S3IngestionModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
@@ -303,9 +311,8 @@ func (r *S3IngestionResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 
-	// Refresh provider-derived values so changes trigger an update.
-	data.APIURL = types.StringValue(r.client.APIURL)
-	data.APIKeyHash = types.StringValue(util.HashString(r.client.APIKey))
+	// api_url and api_key_hash stay as last applied: ModifyPlan compares them
+	// with the provider config, and a refresh to the new values hides the change.
 
 	// Preserve private state.
 	resp.Private.SetKey(ctx, "aws_resources", stateJSON)
@@ -342,6 +349,16 @@ func (r *S3IngestionResource) Update(ctx context.Context, req resource.UpdateReq
 	lambdaClient := lambda.NewFromConfig(awsCfg)
 
 	database := r.client.DatabaseOr(plan.Database.ValueString())
+
+	// The Glue job gets the new script and arguments for its next run. No run starts here.
+	if err := uploadGlueScript(ctx, s3.NewFromConfig(awsCfg), state.ScriptBucket, state.ScriptKey); err != nil {
+		resp.Diagnostics.AddError("Failed to upload Glue script", err.Error())
+		return
+	}
+	if err := updateGlueJob(ctx, glue.NewFromConfig(awsCfg), state.GlueJobName, state.GlueRoleARN, state.ScriptBucket, state.ScriptKey, r.glueParams(plan, database)); err != nil {
+		resp.Diagnostics.AddError("Failed to update Glue job", err.Error())
+		return
+	}
 
 	ingestEndpoint := r.client.TableURL("", plan.Table.ValueString(), nil)
 
