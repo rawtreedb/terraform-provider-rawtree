@@ -2,10 +2,12 @@
 page_title: "rawtree_s3_ingestion Resource - Rawtree"
 subcategory: ""
 description: |-
-  Manages S3 data ingestion into Rawtree.
+  Deprecated. Manages S3 data ingestion into Rawtree.
 ---
 
 # rawtree_s3_ingestion (Resource)
+
+~> **Deprecated.** This resource sends presigned URLs to the v1 ingest API, and the v2 ingest API does not accept URLs. The resource continues to work on v1 and gets no new features. Do not use it for new pipelines.
 
 Manages S3 data ingestion into Rawtree. Creates an AWS Glue job for batch ingestion of existing objects and a Lambda function with EventBridge for ongoing ingestion of new objects.
 
