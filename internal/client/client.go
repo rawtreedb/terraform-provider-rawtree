@@ -47,15 +47,17 @@ func IsAPIError(err error, status int, message string) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Message == message
 }
 
+// UserAgent is the SDK option that every SDK client of the provider uses.
+var UserAgent = rawtree.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+	req.Header.Set("User-Agent", "terraform-provider-rawtree")
+	return nil
+})
+
 // New creates a new RawtreeClient.
 func New(apiKey, apiURL, org, database, project string) *RawtreeClient {
 	apiURL = strings.TrimRight(apiURL, "/")
-	userAgent := rawtree.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
-		req.Header.Set("User-Agent", "terraform-provider-rawtree")
-		return nil
-	})
-	// ponytail: rawtree.New fails only on a bad ClientOption, and this one cannot fail.
-	sdk, _ := rawtree.New(apiURL, apiKey, userAgent)
+	// ponytail: rawtree.New fails only on a bad ClientOption, and UserAgent cannot fail.
+	sdk, _ := rawtree.New(apiURL, apiKey, UserAgent)
 	return &RawtreeClient{
 		APIKey:       apiKey,
 		APIURL:       apiURL,
