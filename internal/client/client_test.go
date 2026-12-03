@@ -20,16 +20,9 @@ func TestTableURL(t *testing.T) {
 	}
 }
 
-func TestDeploymentURL(t *testing.T) {
-	dep := &Deployment{ID: "765eb5f5", Region: "us-east-1"}
-	c := New("", "jwt", "https://api.rawtree.com", "", "", "", "")
-	if got := c.deploymentURL(dep); got != "https://api.765eb5f5.us-east-1.aws.rawtree.com" {
-		t.Errorf("hosted: %s", got)
-	}
-	c.APIURL = "http://localhost:8080"
-	if got := c.deploymentURL(dep); got != "http://localhost:8080" {
-		t.Errorf("custom origin must be kept: %s", got)
-	}
+const testOrg = "0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11"
+
+func TestValidRouting(t *testing.T) {
 	if validRouting("765eb5f5", "us-east-01") || validRouting("xyz", "us-east-1") || !validRouting("765eb5f5", "eu-west-3") {
 		t.Error("validRouting mismatch")
 	}
@@ -43,11 +36,13 @@ func TestRouting(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer jwt" {
 			t.Errorf("auth header: %q", r.Header.Get("Authorization"))
 		}
+		// The SDK decodes the lookups, so the fake needs a JSON content type and a UUID.
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/organizations":
-			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"org-1","name":"acme","plan_id":"p"}]}`))
+			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"` + testOrg + `","name":"acme","plan_id":"p"}]}`))
 		case "/v1/regions":
-			if r.URL.Query().Get("organization_id") != "org-1" {
+			if r.URL.Query().Get("organization_id") != testOrg {
 				t.Errorf("regions query: %s", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(`{"regions":[
@@ -55,7 +50,7 @@ func TestRouting(t *testing.T) {
 				{"id":"r2","name":"default","cloud_region":"us-east-1","deployment_id":null,"enabled":true},
 				{"id":"r1","name":"use1","cloud_region":"us-east-1","deployment_id":"765eb5f5","enabled":true}]}`))
 		case "/v1/clusters":
-			if r.Header.Get("X-RawTree-Organization-Id") != "org-1" || r.URL.RawQuery != "" {
+			if r.Header.Get("X-RawTree-Organization-Id") != testOrg || r.URL.RawQuery != "" {
 				t.Errorf("cluster list must select the organization by ID: %s %v", r.URL.RawQuery, r.Header)
 			}
 			// A region without a deployment ID is asked without routing headers.
@@ -79,7 +74,7 @@ func TestRouting(t *testing.T) {
 	if !IsNotFound(err) {
 		t.Fatalf("want 404 APIError, got %v", err)
 	}
-	if routed.URL.RawQuery != "" || routed.Header.Get("X-RawTree-Organization-Id") != "org-1" ||
+	if routed.URL.RawQuery != "" || routed.Header.Get("X-RawTree-Organization-Id") != testOrg ||
 		routed.Header.Get("X-RawTree-Cluster-Id") != "c-1" || routed.Header.Get("X-RawTree-Region") != "us-east-1" {
 		t.Errorf("routed request: %s %v", routed.URL.RawQuery, routed.Header)
 	}
@@ -95,8 +90,14 @@ func TestRouting(t *testing.T) {
 
 func TestDataPrefersAPIKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer rt_key" || r.Header.Get("X-RawTree-Organization-Id") != "" {
+		if r.Header.Get("Authorization") != "Bearer rt_key" || r.Header.Get("X-RawTree-Organization-Id") != "" ||
+			r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
 			t.Errorf("api key call must be unrouted: %s %v", r.URL.RawQuery, r.Header)
+		}
+		if r.URL.Path == "/v1/databases/missing" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found","message":"Database not found.","hint":""}`))
+			return
 		}
 		_, _ = w.Write([]byte(`{"databases":[{"name":"default"}]}`))
 	}))
@@ -107,6 +108,10 @@ func TestDataPrefersAPIKey(t *testing.T) {
 	}
 	if err := c.Data(context.Background(), http.MethodGet, "/v1/databases", nil, nil, &out); err != nil || out.Databases[0].Name != "default" {
 		t.Fatalf("%v %+v", err, out)
+	}
+	err := c.Data(context.Background(), http.MethodGet, "/v1/databases/missing", nil, nil, nil)
+	if !IsNotFound(err) || !IsAPIError(err, http.StatusNotFound, "Database not found.") {
+		t.Errorf("want 404 APIError, got %v", err)
 	}
 }
 

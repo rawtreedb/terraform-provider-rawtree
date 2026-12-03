@@ -33,6 +33,8 @@ type fakeAPI struct {
 func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 	f := &fakeAPI{bodies: map[string]map[string]any{}, headers: map[string]string{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
+		w.Header().Set("Content-Type", "application/json")
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		key := r.Method + " " + r.URL.Path
@@ -60,7 +62,7 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 		}
 		switch key {
 		case "GET /v1/organizations":
-			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []any{map[string]any{"organization_id": "org-1", "name": "acme"}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []any{map[string]any{"organization_id": "0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11", "name": "acme"}}})
 		case "GET /v1/regions":
 			_ = json.NewEncoder(w).Encode(map[string]any{"regions": []any{map[string]any{
 				"id": testRegionID, "name": "Ireland", "cloud_region": "eu-west-1", "deployment_id": "abcd1234", "enabled": true,
@@ -190,9 +192,11 @@ func TestCreateWaitsUntilReady(t *testing.T) {
 func TestCreateFailsOnErrorPhase(t *testing.T) {
 	pollInterval = time.Millisecond
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/organizations":
-			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"org-1","name":"acme"}]}`))
+			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11","name":"acme"}]}`))
 		case "/v1/regions":
 			_, _ = w.Write([]byte(`{"regions":[{"id":"` + testRegionID + `","name":"Ireland","cloud_region":"eu-west-1","deployment_id":"abcd1234","enabled":true}]}`))
 		default:
