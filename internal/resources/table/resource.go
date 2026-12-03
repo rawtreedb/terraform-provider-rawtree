@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
@@ -163,12 +164,12 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 	name := plan.Name.ValueString()
 
-	body := map[string]any{"name": name}
+	body := rawtree.CreateTableRequest{Name: name}
 	if known(plan.SortingKey) {
-		body["sorting_key"] = plan.SortingKey.ValueString()
+		body.SortingKey.Set(plan.SortingKey.ValueString())
 	}
 	if known(plan.TTL) {
-		body["ttl"] = plan.TTL.ValueString()
+		body.Ttl.Set(plan.TTL.ValueString())
 	}
 	if known(plan.SettingsJSON) {
 		settings, err := parseSettings(plan.SettingsJSON.ValueString())
@@ -176,9 +177,11 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 			resp.Diagnostics.AddAttributeError(path.Root("settings_json"), "Invalid settings_json", err.Error())
 			return
 		}
-		body["settings"] = settings
+		if settings != nil {
+			body.Settings = &settings
+		}
 	}
-	cr, err := r.client.SDK.TablesCreateWithBodyWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+	cr, err := r.client.SDK.TablesCreateWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, body)
 	if err == nil {
 		err = client.Check("create table", cr.StatusCode(), cr.Body, cr.JSON201 != nil)
 	}
@@ -193,7 +196,7 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 	}
 	plan.Database = optionalString(database)
 	plan.ID = types.StringValue(tableID(database, name))
-	applyMutation(&plan, out.SortingKey, out.Ttl)
+	applyMutation(&plan, out.SortingKey, client.Value(out.Ttl))
 	// Set the state now so a failed settings call does not orphan the table.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 
@@ -233,11 +236,11 @@ func (r *TableResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	if !equalPtr(state.StoredSortingKey, &t.SortingKey) {
 		state.SortingKey = types.StringValue(t.SortingKey)
 	}
-	if !equalPtr(state.StoredTTL, t.Ttl) {
-		state.TTL = types.StringPointerValue(t.Ttl)
+	if !equalPtr(state.StoredTTL, client.Value(t.Ttl)) {
+		state.TTL = types.StringPointerValue(client.Value(t.Ttl))
 	}
 	state.StoredSortingKey = types.StringValue(t.SortingKey)
-	state.StoredTTL = types.StringPointerValue(t.Ttl)
+	state.StoredTTL = types.StringPointerValue(client.Value(t.Ttl))
 
 	replacing, err := r.replacingEnable(ctx, database, name)
 	if err != nil {
@@ -270,13 +273,13 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 
-	// The API accepts one configuration field per PATCH.
-	var patches []map[string]any
+	// The API accepts one configuration field per PATCH. Unset fields are left out of the body.
+	var patches []rawtree.UpdateTableRequest
 	if known(plan.SortingKey) && !plan.SortingKey.Equal(state.SortingKey) {
-		patches = append(patches, map[string]any{"sorting_key": plan.SortingKey.ValueString()})
+		patches = append(patches, rawtree.UpdateTableRequest{SortingKey: nullable.NewNullableWithValue(plan.SortingKey.ValueString())})
 	}
 	if !plan.TTL.Equal(state.TTL) {
-		patches = append(patches, map[string]any{"ttl": plan.TTL.ValueString()})
+		patches = append(patches, rawtree.UpdateTableRequest{Ttl: nullable.NewNullableWithValue(plan.TTL.ValueString())})
 	}
 	if !plan.SettingsJSON.Equal(state.SettingsJSON) && !plan.SettingsJSON.IsUnknown() {
 		settings, err := parseSettings(plan.SettingsJSON.ValueString())
@@ -293,15 +296,14 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 			}
 		}
 		if len(settings) > 0 {
-			patches = append(patches, map[string]any{"settings": settings})
+			patches = append(patches, rawtree.UpdateTableRequest{Settings: &settings})
 		}
 	}
 
 	// Save each applied field, so a later failure does not hide the earlier changes.
 	done := state
 	for _, body := range patches {
-		// Not the typed UpdateTableRequest: it sends null for the other fields, and the API accepts one field per request.
-		ur, err := r.client.SDK.TablesUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+		ur, err := r.client.SDK.TablesUpdateWithResponse(ctx, name, &rawtree.TablesUpdateParams{Database: optionalPtr(database)}, body)
 		if err == nil {
 			err = client.Check("update table", ur.StatusCode(), ur.Body, ur.JSON200 != nil)
 		}
@@ -311,15 +313,15 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 		out := ur.JSON200
 		switch {
-		case body["sorting_key"] != nil:
+		case body.SortingKey.IsSpecified():
 			done.SortingKey = plan.SortingKey
-		case body["ttl"] != nil:
+		case body.Ttl.IsSpecified():
 			done.TTL = plan.TTL
 		default:
 			done.SettingsJSON = plan.SettingsJSON
 		}
 		done.StoredSortingKey = types.StringValue(out.SortingKey)
-		done.StoredTTL = types.StringPointerValue(out.Ttl)
+		done.StoredTTL = types.StringPointerValue(client.Value(out.Ttl))
 		resp.Diagnostics.Append(resp.State.Set(ctx, &done)...)
 	}
 	plan.StoredSortingKey = done.StoredSortingKey
@@ -378,8 +380,11 @@ func (r *TableResource) ImportState(ctx context.Context, req resource.ImportStat
 // effective value.
 func (r *TableResource) applyReplacing(ctx context.Context, database, name string, value types.Bool) (*bool, error) {
 	if known(value) {
-		body := map[string]bool{"replacing_enable": value.ValueBool()}
-		sr, err := r.client.SDK.TablesSettingsUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesSettingsUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+		var body rawtree.UpdateTableSettingsRequest
+		if err := body.FromUpdateTableSettingsRequest0(rawtree.UpdateTableSettingsRequest0{ReplacingEnable: value.ValueBool()}); err != nil {
+			return nil, err
+		}
+		sr, err := r.client.SDK.TablesSettingsUpdateWithResponse(ctx, name, &rawtree.TablesSettingsUpdateParams{Database: optionalPtr(database)}, body)
 		if err == nil {
 			// The settings update response body is not used.
 			err = client.Check("update table settings", sr.StatusCode(), sr.Body, true)
@@ -401,7 +406,7 @@ func (r *TableResource) replacingEnable(ctx context.Context, database, name stri
 	if err != nil {
 		return nil, err
 	}
-	return gr.JSON200.ReplacingEnable, nil
+	return client.Value(gr.JSON200.ReplacingEnable), nil
 }
 
 // applyMutation stores the API form of the expressions. Configured values are
@@ -415,12 +420,13 @@ func applyMutation(m *TableModel, sortingKey string, ttl *string) {
 }
 
 // parseSettings decodes settings_json and checks the value types the API accepts.
-func parseSettings(s string) (map[string]any, error) {
+func parseSettings(s string) (map[string]rawtree.TableSettingValue, error) {
 	if s == "" {
 		return nil, nil
 	}
 	var settings map[string]any
-	if err := json.Unmarshal([]byte(s), &settings); err != nil {
+	err := json.Unmarshal([]byte(s), &settings)
+	if err != nil {
 		return nil, fmt.Errorf("settings_json must be a JSON object: %w", err)
 	}
 	keys := make([]string, 0, len(settings))
@@ -428,14 +434,25 @@ func parseSettings(s string) (map[string]any, error) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	values := make(map[string]rawtree.TableSettingValue, len(settings))
 	for _, k := range keys {
-		switch settings[k].(type) {
-		case bool, float64, string:
+		var v rawtree.TableSettingValue
+		switch x := settings[k].(type) {
+		case bool:
+			err = v.FromTableSettingValue0(x)
+		case float64:
+			err = v.FromTableSettingValue1(x)
+		case string:
+			err = v.FromTableSettingValue2(x)
 		default:
 			return nil, fmt.Errorf("setting %q must be a boolean, number or string", k)
 		}
+		if err != nil {
+			return nil, err
+		}
+		values[k] = v
 	}
-	return settings, nil
+	return values, nil
 }
 
 // settingsSemanticEqual keeps the state value when the planned JSON decodes to
