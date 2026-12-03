@@ -56,6 +56,10 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 		c := call{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery}
 		_ = json.NewDecoder(r.Body).Decode(&c.Body)
 		f.calls = append(f.calls, c)
+		if r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
+			t.Errorf("User-Agent: %q", r.Header.Get("User-Agent"))
+		}
+		w.Header().Set("Content-Type", "application/json")
 		db := r.URL.Query().Get("database")
 		if db == "" {
 			db = "key_db"
@@ -69,6 +73,7 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 			f.sortingKey = "region, timestamp"
 			f.ttl = "timestamp + toIntervalDay(30)"
 			f.replacing = false
+			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"database": db, "table": "events", "sorting_key": f.sortingKey, "ttl": f.ttl, "settings": []any{}, "storage": map[string]any{"type": "default"}})
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/tables/events":
 			// The API accepts one field per request, and reads a null ttl as absent.
