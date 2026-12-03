@@ -99,7 +99,7 @@ The S3 backup bucket is mandatory -- Firehose requires an S3 destination for eve
 
 The backup bucket has a 30-day lifecycle policy so failed records don't accumulate indefinitely.
 
-**Retrying failed records**: There is no built-in Firehose mechanism to replay records from S3. If records land in the backup bucket, you can re-ingest them by pointing a `rawtree_s3_ingestion` resource at the backup bucket, or by manually POSTing them to the Rawtree API. In practice, if delivery is failing, fix the root cause (API outage, auth issue) -- Firehose automatically retries live traffic once the endpoint recovers. The S3 backup captures records lost during the outage window.
+**Retrying failed records**: There is no built-in Firehose mechanism to replay records from S3. If records land in the backup bucket, you can re-ingest them by manually POSTing them to the Rawtree API. In practice, if delivery is failing, fix the root cause (API outage, auth issue) -- Firehose automatically retries live traffic once the endpoint recovers. The S3 backup captures records lost during the outage window.
 
 ## Important Notes
 
