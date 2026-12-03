@@ -20,7 +20,7 @@ require (
 	github.com/hashicorp/terraform-plugin-log v0.10.0
 	github.com/hashicorp/terraform-plugin-testing v1.15.0
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/rawtreedb/rawtree-sdk-go v0.1.1
+	github.com/rawtreedb/rawtree-sdk-go v0.1.2
 )
 
 require (

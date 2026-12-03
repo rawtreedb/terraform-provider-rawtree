@@ -47,11 +47,17 @@ func IsAPIError(err error, status int, message string) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Message == message
 }
 
+// UserAgent is the SDK option that every SDK client of the provider uses.
+var UserAgent = rawtree.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+	req.Header.Set("User-Agent", "terraform-provider-rawtree")
+	return nil
+})
+
 // New creates a new RawtreeClient.
 func New(apiKey, apiURL, org, database, project string) *RawtreeClient {
 	apiURL = strings.TrimRight(apiURL, "/")
-	// ponytail: rawtree.New fails only on a bad ClientOption, and none are passed.
-	sdk, _ := rawtree.New(apiURL, apiKey)
+	// ponytail: rawtree.New fails only on a bad ClientOption, and UserAgent cannot fail.
+	sdk, _ := rawtree.New(apiURL, apiKey, UserAgent)
 	return &RawtreeClient{
 		APIKey:       apiKey,
 		APIURL:       apiURL,
@@ -60,6 +66,19 @@ func New(apiKey, apiURL, org, database, project string) *RawtreeClient {
 		Project:      project,
 		SDK:          sdk,
 	}
+}
+
+// Check returns the error of a typed SDK call: the API error, or an error
+// when a 2xx response has no JSON body that the SDK could decode.
+func Check(op string, status int, body []byte, decoded bool) error {
+	if err := rawtree.CheckResponse(status, body); err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if !decoded {
+		// The body is not printed: some responses contain secrets, such as new API keys.
+		return fmt.Errorf("%s: unexpected response from the RawTree API (status %d)", op, status)
+	}
+	return nil
 }
 
 // DatabaseOr returns database, else the provider default. An empty result
@@ -114,7 +133,6 @@ func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.V
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "terraform-provider-rawtree")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
