@@ -10,7 +10,9 @@ import (
 
 func resourceSchema() schema.Schema {
 	return schema.Schema{
-		Description: "Manages S3 data ingestion into Rawtree. Creates AWS Glue job for batch ingestion " +
+		DeprecationMessage: "rawtree_s3_ingestion is deprecated. It sends presigned URLs to the v1 ingest API, " +
+			"and the v2 ingest API does not accept URLs. The resource continues to work on v1 and gets no new features.",
+		Description: "Deprecated. Manages S3 data ingestion into Rawtree. Creates AWS Glue job for batch ingestion " +
 			"of existing objects and Lambda + EventBridge for ongoing ingestion of new objects.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
