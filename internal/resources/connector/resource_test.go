@@ -37,11 +37,13 @@ const apiItem = `{
 func newFakeAPI(t *testing.T, getStatus int) (*[]call, *httptest.Server) {
 	calls := &[]call{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
+		w.Header().Set("Content-Type", "application/json")
 		c := call{key: r.Method + " " + r.URL.Path, query: r.Header.Get("X-RawTree-Organization-Id") + "/" + r.Header.Get("X-RawTree-Cluster-Id") + "?" + r.URL.RawQuery}
 		_ = json.NewDecoder(r.Body).Decode(&c.body)
 		switch c.key {
 		case "GET /v1/organizations":
-			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"org-1","name":"acme"}]}`))
+			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11","name":"acme"}]}`))
 			return
 		case "GET /v1/regions":
 			_, _ = w.Write([]byte(`{"regions":[{"id":"r-1","name":"Ireland","cloud_region":"eu-west-1","deployment_id":"abcd1234","enabled":true}]}`))
@@ -158,7 +160,7 @@ func TestCreateMergesCredentialsAndKeepsThemOutOfState(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("create: %v", resp.Diagnostics)
 	}
-	if len(*calls) != 1 || (*calls)[0].key != "POST /v1/connectors" || (*calls)[0].query != "org-1/c-1?" {
+	if len(*calls) != 1 || (*calls)[0].key != "POST /v1/connectors" || (*calls)[0].query != "0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11/c-1?" {
 		t.Fatalf("unexpected calls %+v", *calls)
 	}
 	body := (*calls)[0].body
