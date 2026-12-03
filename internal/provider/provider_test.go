@@ -46,9 +46,6 @@ func TestProviderHasResources(t *testing.T) {
 	for _, d := range resp.Diagnostics {
 		t.Errorf("schema diagnostic: %s: %s", d.Summary, d.Detail)
 	}
-	if _, ok := resp.ResourceSchemas["rawtree_s3_ingestion"]; !ok {
-		t.Error("expected rawtree_s3_ingestion resource to be registered")
-	}
 	if _, ok := resp.ResourceSchemas["rawtree_supabase_cdc_ingestion"]; !ok {
 		t.Error("expected rawtree_supabase_cdc_ingestion resource to be registered")
 	}
@@ -196,7 +193,6 @@ func TestUpgradeStateDropsOrganizationAndProject(t *testing.T) {
 	old := map[string]string{
 		"rawtree_waf_ingestion":        `{"id":"x","table":"t","web_acl_arn":"a","region":"us-east-1","organization":"acme","project":"prod","endpoint_url":"https://api.us-east-1.aws.rawtree.com/v1/acme/prod/tables/t?transform=firehose"}`,
 		"rawtree_cloudfront_ingestion": `{"id":"x","table":"t","distribution_id":"d","region":"us-east-1","organization":"acme","project":"prod"}`,
-		"rawtree_s3_ingestion":         `{"id":"x","table":"t","bucket":"b","format":"json","region":"us-east-1","organization":"acme","project":"prod"}`,
 	}
 	for typeName, raw := range old {
 		resp, err := server.UpgradeResourceState(context.Background(), &tfprotov6.UpgradeResourceStateRequest{

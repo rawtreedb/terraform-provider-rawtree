@@ -20,7 +20,6 @@ import (
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/cluster"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/connector"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/database"
-	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/s3_ingestion"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/supabase_cdc_ingestion"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/table"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/waf_ingestion"
@@ -162,7 +161,6 @@ func (p *RawtreeProvider) Resources(_ context.Context) []func() resource.Resourc
 		table.NewResource,
 		workflow.NewResource,
 		cloudfront_ingestion.NewResource,
-		s3_ingestion.NewResource,
 		supabase_cdc_ingestion.NewResource,
 		waf_ingestion.NewResource,
 	}
