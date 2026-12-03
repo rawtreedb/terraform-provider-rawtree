@@ -8,6 +8,9 @@ updates:
     labels:
       - dependencies
       - go
+    ignore:
+      # .github/workflows/update-sdk.yml updates the SDK and adapts the resources.
+      - dependency-name: github.com/rawtreedb/rawtree-sdk-go
 
   - package-ecosystem: github-actions
     directory: /
