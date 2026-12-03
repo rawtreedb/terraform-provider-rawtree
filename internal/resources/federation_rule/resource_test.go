@@ -41,6 +41,8 @@ func ruleJSON(enabled bool) string {
 func newServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *FederationRuleResource {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/organizations":
 			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"` + orgID + `","name":"acme"}]}`))

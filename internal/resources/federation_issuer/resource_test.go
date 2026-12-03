@@ -24,6 +24,8 @@ const (
 func newServer(t *testing.T, handler func(w http.ResponseWriter, r *http.Request)) *FederationIssuerResource {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
+		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/v1/organizations" {
 			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"` + orgID + `","name":"acme"}]}`))
 			return
