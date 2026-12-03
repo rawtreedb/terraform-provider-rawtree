@@ -183,3 +183,31 @@ func TestModifyPlan_SkipsOnCreateAndDestroy(t *testing.T) {
 		}
 	}
 }
+
+// A database that another resource sets in the same apply is unknown at plan
+// time. The plan must not replace it with the provider default.
+func TestModifyPlanKeepsUnknownDatabase(t *testing.T) {
+	url := "https://api.rawtree.com"
+	r := &WafIngestionResource{client: client.New("k", url, "", "fallback", "")}
+	s := resourceSchema()
+	state := testValues(url, util.HashString("k"), ptr("analytics"), "https://api.rawtree.com/v1/tables/t?database=analytics&transform=firehose")
+	config := map[string]tftypes.Value{}
+	if err := testValues(url, "", nil, "").As(&config); err != nil {
+		t.Fatal(err)
+	}
+	config["database"] = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	req := resource.ModifyPlanRequest{
+		State:  tfsdk.State{Schema: s, Raw: state},
+		Plan:   tfsdk.Plan{Schema: s, Raw: state},
+		Config: tfsdk.Config{Schema: s, Raw: tftypes.NewValue(testSchemaType(), config)},
+	}
+	resp := &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: s, Raw: state}}
+	r.ModifyPlan(context.Background(), req, resp)
+	var m WafIngestionModel
+	if diags := resp.Plan.Get(context.Background(), &m); diags.HasError() || resp.Diagnostics.HasError() {
+		t.Fatal(diags.Errors(), resp.Diagnostics.Errors())
+	}
+	if !m.Database.IsUnknown() || !m.EndpointURL.IsUnknown() {
+		t.Errorf("database = %v, endpoint_url = %v, want both unknown", m.Database, m.EndpointURL)
+	}
+}
