@@ -61,4 +61,5 @@ variable "rawtree_api_key" {
 - Remove `project` from the provider block and from the ingestion resources. Remove `organization` from the ingestion resources. Set `database` if you do not use the API key's database.
 - Replace `RAWTREE_URL` with `RAWTREE_API_URL`. The old name still works.
 - The default API URL is now `https://api.rawtree.com`.
-- The first `terraform apply` after the upgrade updates each WAF, CloudFront and S3 ingestion pipeline to the new ingest URL (`/v1/tables/{table}`). It does not replace AWS resources.
+- The first `terraform apply` after the upgrade updates each WAF and CloudFront ingestion pipeline to the new ingest URL (`/v1/tables/{table}`). It does not replace AWS resources.
+- `rawtree_s3_ingestion` is removed. RawTree moves S3 ingestion to connectors. Destroy these pipelines with version 0.1 before the upgrade.
