@@ -1,11 +1,9 @@
 package table
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"reflect"
 	"sort"
@@ -180,7 +178,7 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 		body["settings"] = settings
 	}
-	cr, err := r.client.SDK.TablesCreateWithBodyWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, "application/json", jsonBody(body))
+	cr, err := r.client.SDK.TablesCreateWithBodyWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
 	if err == nil {
 		err = client.Check("create table", cr.StatusCode(), cr.Body, cr.JSON201 != nil)
 	}
@@ -303,7 +301,7 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	done := state
 	for _, body := range patches {
 		// Not the typed UpdateTableRequest: it sends null for the other fields, and the API accepts one field per request.
-		ur, err := r.client.SDK.TablesUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesUpdateParams{Database: optionalPtr(database)}, "application/json", jsonBody(body))
+		ur, err := r.client.SDK.TablesUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
 		if err == nil {
 			err = client.Check("update table", ur.StatusCode(), ur.Body, ur.JSON200 != nil)
 		}
@@ -381,7 +379,7 @@ func (r *TableResource) ImportState(ctx context.Context, req resource.ImportStat
 func (r *TableResource) applyReplacing(ctx context.Context, database, name string, value types.Bool) (*bool, error) {
 	if known(value) {
 		body := map[string]bool{"replacing_enable": value.ValueBool()}
-		sr, err := r.client.SDK.TablesSettingsUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesSettingsUpdateParams{Database: optionalPtr(database)}, "application/json", jsonBody(body))
+		sr, err := r.client.SDK.TablesSettingsUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesSettingsUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
 		if err == nil {
 			// The settings update response body is not used.
 			err = client.Check("update table settings", sr.StatusCode(), sr.Body, true)
@@ -471,13 +469,6 @@ func optionalPtr(database string) *string {
 		return nil
 	}
 	return &database
-}
-
-// jsonBody encodes a request body that the resource builds itself.
-// ponytail: the bodies hold only strings, booleans, numbers and maps of them, so Marshal cannot fail.
-func jsonBody(v any) io.Reader {
-	b, _ := json.Marshal(v)
-	return bytes.NewReader(b)
 }
 
 func tableID(database, name string) string {
