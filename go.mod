@@ -21,7 +21,8 @@ require (
 	github.com/hashicorp/terraform-plugin-log v0.10.0
 	github.com/hashicorp/terraform-plugin-testing v1.15.0
 	github.com/jackc/pgx/v5 v5.10.0
-	github.com/rawtreedb/rawtree-sdk-go v0.1.2
+	github.com/oapi-codegen/nullable v1.2.0
+	github.com/rawtreedb/rawtree-sdk-go v0.2.0
 )
 
 require (
