@@ -41,9 +41,10 @@ type fakeAPI struct {
 
 func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer rt_test" {
-			t.Errorf("missing API key, got %q", r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer rt_test" || r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
+			t.Errorf("headers: %v", r.Header)
 		}
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/databases":
 			_ = json.NewDecoder(r.Body).Decode(&f.created)
@@ -103,7 +104,9 @@ func TestCreateReadDelete(t *testing.T) {
 		t.Fatal(createResp.Diagnostics)
 	}
 	storage := api.created["s3_storage"].(map[string]any)
-	if storage["role_arn"] != "arn:aws:iam::123456789012:role/rawtree" || storage["data"].(map[string]any)["path"] != "tables/" {
+	// An unknown path is sent as "", as before the move to the SDK.
+	if storage["role_arn"] != "arn:aws:iam::123456789012:role/rawtree" || storage["data"].(map[string]any)["path"] != "tables/" ||
+		storage["backups"].(map[string]any)["path"] != "" {
 		t.Errorf("unexpected s3_storage body: %v", storage)
 	}
 
