@@ -15,7 +15,7 @@ Use this provider to manage [RawTree](https://rawtree.com) databases, tables, AP
 | [`rawtree_service_account`](docs/resources/service_account.md) | Organization service account | Access token (interactive use only) |
 | [`rawtree_federation_issuer`](docs/resources/federation_issuer.md) | Trusted OIDC issuer for workload federation | Access token (interactive use only) |
 | [`rawtree_federation_rule`](docs/resources/federation_rule.md) | Rule that maps an external identity to a principal | Access token (interactive use only) |
-| [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md) | Batch + streaming ingestion from S3 via Glue, Lambda, and EventBridge | API key |
+| [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md) | Deprecated. Batch + streaming ingestion from S3 via Glue, Lambda, and EventBridge | API key |
 | [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md) | Supabase Postgres CDC ingestion via ECS Fargate | API key |
 | [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md) | Real-time AWS WAF log streaming via Kinesis Data Firehose | API key |
 | [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md) | Real-time CloudFront access log streaming via Kinesis and Firehose | API key |
@@ -23,6 +23,8 @@ Use this provider to manage [RawTree](https://rawtree.com) databases, tables, AP
 ## Features
 
 ### S3 Ingestion (`rawtree_s3_ingestion`)
+
+Deprecated: it works only with the v1 ingest API and gets no new features.
 
 - **Batch ingestion**: Automatically ingest all existing objects from an S3 bucket/prefix into a Rawtree table using AWS Glue
 - **Ongoing ingestion**: Set up EventBridge + Lambda to automatically ingest new objects as they arrive
