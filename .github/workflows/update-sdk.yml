@@ -1,0 +1,130 @@
+name: Update SDK
+
+# Moves the provider to the newest rawtree-sdk-go tag. Claude Code adapts the
+# resources to the SDK and spec changes, then the workflow opens a draft PR
+# for review. Dependabot ignores rawtree-sdk-go, so this is the only bump PR.
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: SDK version, for example v0.3.0. Leave empty for the newest tag.
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-sdk
+
+env:
+  SDK: github.com/rawtreedb/rawtree-sdk-go
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - id: versions
+        env:
+          WANT: ${{ inputs.version }}
+        run: |
+          current=$(go list -m -f '{{.Version}}' "$SDK")
+          latest=${WANT:-$(go list -m -f '{{.Version}}' "$SDK@latest")}
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$current" = "$latest" ]; then
+            echo "The provider already uses $SDK $current." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: steps.versions.outputs.current != steps.versions.outputs.latest
+        id: prepare
+        env:
+          FROM: ${{ steps.versions.outputs.current }}
+          TO: ${{ steps.versions.outputs.latest }}
+        run: |
+          go get "$SDK@$TO"
+          # Input and output for Claude. .update-sdk is not in add-paths, so it is never committed.
+          mkdir .update-sdk
+          git clone -q --filter=blob:none https://github.com/rawtreedb/rawtree-sdk-go "$RUNNER_TEMP/sdk"
+          git -C "$RUNNER_TEMP/sdk" diff "$FROM" "$TO" -- openapi.json > .update-sdk/spec.diff
+          git -C "$RUNNER_TEMP/sdk" diff "$FROM" "$TO" -- . ':!openapi.json' ':!rawtree.gen.go' > .update-sdk/sdk.diff
+          git -C "$RUNNER_TEMP/sdk" log --oneline "$FROM..$TO" > .update-sdk/sdk.log
+          # Claude replaces this body. It stays if Claude stops early.
+          printf 'Moves the provider from %s %s to %s.\n\nClaude did not write a summary. Read the [workflow run](%s).\n' \
+            "$SDK" "$FROM" "$TO" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > .update-sdk/pr-body.md
+
+      - if: steps.prepare.outcome == 'success'
+        uses: anthropics/claude-code-action@v1.0.160
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The plain workflow token: Claude needs no GitHub access of its own.
+          github_token: ${{ github.token }}
+          show_full_output: true
+          # Claude edits files and runs Go checks. It cannot push or open PRs: the next steps do that.
+          claude_args: >-
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(go build:*),Bash(go vet:*),Bash(go test:*),Bash(gofmt:*),Bash(git diff:*),Bash(git status:*)"
+          prompt: |
+            The Terraform provider in this repository moved from ${{ env.SDK }} ${{ steps.versions.outputs.current }} to ${{ steps.versions.outputs.latest }} (go.mod is already updated).
+            Adapt the provider to that SDK version.
+
+            Inputs:
+            - .update-sdk/spec.diff: the OpenAPI spec change between the two versions.
+            - .update-sdk/sdk.diff: the hand-written SDK code change (client.go, README).
+            - .update-sdk/sdk.log: the SDK commits.
+            - The generated SDK code is in the Go module cache (`go env GOMODCACHE`).
+
+            Do this:
+            1. Make `go build ./...`, `go vet ./...` and `go test ./...` pass. Fix the resources in internal/resources and the client in internal/client.
+            2. For each change in spec.diff that touches an operation an existing resource calls: a new optional request field, a new response field, a changed enum, a renamed or removed field. Change the schema, the model, the request and the read, and add or change a unit test that compares the request body. Update docs/resources and examples/resources to match.
+            3. Keep the requests the same unless the spec changed them. The unit tests compare request bodies; a test that you must change shows a change on the wire, so name it in the summary.
+            4. Do not add new resources or data sources. List new operations that could need a resource in the summary instead.
+            5. Run gofmt, then the three Go commands again.
+
+            Limits: do not change files under .github. Do not print or write tokens or secrets. Errors must not print API response bodies (see client.Check).
+
+            Last, write the pull request body to .update-sdk/pr-body.md (replace the file). Keep it short:
+            the version change, then one line for each provider change with a link to the file, then the spec changes that you did not apply and why,
+            then "New operations:" with the operations that have no resource, then the result of the three Go commands.
+
+      - if: steps.prepare.outcome == 'success'
+        id: checks
+        continue-on-error: true
+        run: go build ./... && go vet ./... && go test ./...
+
+      - if: steps.prepare.outcome == 'success'
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/update-sdk-go
+          draft: true
+          delete-branch: true
+          add-paths: |
+            go.mod
+            go.sum
+            internal
+            docs
+            examples
+            templates
+            README.md
+          commit-message: "chore: update rawtree-sdk-go to ${{ steps.versions.outputs.latest }}"
+          title: "chore: update rawtree-sdk-go to ${{ steps.versions.outputs.latest }}"
+          reviewers: ${{ vars.SDK_UPDATE_REVIEWERS }}
+          body-path: .update-sdk/pr-body.md
+
+      - if: steps.prepare.outcome == 'success'
+        env:
+          OPERATION: ${{ steps.pr.outputs.pull-request-operation }}
+          PR_URL: ${{ steps.pr.outputs.pull-request-url }}
+          CHECKS: ${{ steps.checks.outcome }}
+        run: |
+          echo "Pull request ${OPERATION:-not opened}: $PR_URL. Build, vet and tests after Claude: $CHECKS." | tee -a "$GITHUB_STEP_SUMMARY"
+          # PRs opened with GITHUB_TOKEN do not trigger CI, so a failure shows here.
+          [ "$CHECKS" = success ]

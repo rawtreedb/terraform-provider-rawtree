@@ -91,6 +91,10 @@ make testacc
 
 See `test/README.md` for per-resource setup details.
 
+### RawTree SDK Updates
+
+The provider calls the RawTree API through [rawtree-sdk-go](https://github.com/rawtreedb/rawtree-sdk-go), which is generated from the OpenAPI spec. Every day, [`update-sdk.yml`](.github/workflows/update-sdk.yml) checks for a new SDK tag. When it finds one, Claude Code adapts the resources to the spec change and the workflow opens a draft pull request. Review it like any other change, and run the acceptance tests before merge. The workflow needs the repository secret `CLAUDE_CODE_OAUTH_TOKEN`. The optional variable `SDK_UPDATE_REVIEWERS` sets the reviewers.
+
 ### Code Style
 
 - Follow standard Go conventions (`gofmt`, `go vet`)
