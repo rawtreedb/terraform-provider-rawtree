@@ -67,18 +67,23 @@ func (r *CloudfrontIngestionResource) ModifyPlan(ctx context.Context, req resour
 	// the attribute is not set, and the provider default may have changed.
 	var configDatabase types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("database"), &configDatabase)...)
-	database := r.client.DatabaseOr(configDatabase.ValueString())
-	plan.Database = types.StringValue(database)
-	table := plan.Table.ValueString()
-
 	fields, fieldDiags := extractFieldsFromList(ctx, plan.Fields)
 	resp.Diagnostics.Append(fieldDiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
+	// A database that another resource sets in this apply is not known yet,
+	// and the endpoint URL depends on it.
+	plan.Database = types.StringUnknown()
+	plan.EndpointURL = types.StringUnknown()
+	if !configDatabase.IsUnknown() {
+		database := r.client.DatabaseOr(configDatabase.ValueString())
+		plan.Database = types.StringValue(database)
+		plan.EndpointURL = types.StringValue(buildEndpointURL(r.client, database, plan.Table.ValueString(), fields))
+	}
+
 	plan.APIURL = types.StringValue(r.client.APIURL)
-	plan.EndpointURL = types.StringValue(buildEndpointURL(r.client, database, table, fields))
 	plan.APIKeyHash = types.StringValue(util.HashString(r.client.APIKey))
 
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
