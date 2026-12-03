@@ -63,15 +63,6 @@ internal/
 ├── provider/                    # Provider configuration and setup
 ├── util/                        # Shared AWS helpers (IAM, S3, naming, tags, …)
 └── resources/
-    ├── s3_ingestion/            # S3 batch + streaming ingestion
-    │   ├── resource.go          # CRUD lifecycle
-    │   ├── schema.go            # Resource schema
-    │   ├── models.go            # State models
-    │   ├── iam.go               # IAM role management
-    │   ├── glue.go              # Glue job management
-    │   ├── lambda.go            # Lambda function management
-    │   ├── eventbridge.go       # EventBridge setup
-    │   └── scripts/             # Embedded Python scripts (Glue, Lambda)
     ├── waf_ingestion/           # WAF logs via Kinesis Firehose
     ├── cloudfront_ingestion/    # CloudFront real-time logs via Kinesis + Firehose
     └── supabase_cdc_ingestion/  # Supabase Postgres CDC via ECS Fargate
@@ -92,10 +83,9 @@ Each resource follows the same pattern: `resource.go` (CRUD), `schema.go` (schem
 Acceptance tests create real AWS resources and require credentials + a Rawtree API key:
 
 ```sh
-export RAWTREE_API_KEY=rw_...
-export RAWTREE_URL=https://api.us-east-1.aws.rawtree.com
-export RAWTREE_ORG=your-org
-export RAWTREE_PROJECT=your-project
+export RAWTREE_API_KEY=rt_...
+export RAWTREE_API_URL=https://api.rawtree.com
+export RAWTREE_DATABASE=my_database  # optional, defaults to the API key database
 make testacc
 ```
 
