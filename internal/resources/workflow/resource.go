@@ -75,7 +75,11 @@ func (r *WorkflowResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	var w apiWorkflow
-	if err := r.client.Data(ctx, http.MethodPost, "/v1/workflows", nil, body, &w); err != nil {
+	cr, err := r.client.SDK.WorkflowsCreateWithBodyWithResponse(ctx, nil, "application/json", client.JSONBody(body))
+	if err == nil {
+		err = decodeResponse("create workflow", cr.StatusCode(), cr.Body, &w)
+	}
+	if err != nil {
 		created, ok := r.createdDespite(ctx, err, plan.Name.ValueString())
 		if !ok {
 			resp.Diagnostics.AddError("Failed to create workflow", err.Error())
@@ -100,7 +104,11 @@ func (r *WorkflowResource) createdDespite(ctx context.Context, err error, name s
 	var list struct {
 		Workflows []apiWorkflow `json:"workflows"`
 	}
-	if err := r.client.Data(ctx, http.MethodGet, "/v1/workflows", nil, nil, &list); err != nil {
+	lr, err := r.client.SDK.WorkflowsListWithResponse(ctx, nil)
+	if err == nil {
+		err = decodeResponse("list workflows", lr.StatusCode(), lr.Body, &list)
+	}
+	if err != nil {
 		return apiWorkflow{}, false
 	}
 	// Names are unique in a cluster, and the API stores them trimmed and in lower case.
@@ -119,7 +127,11 @@ func (r *WorkflowResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 	var w apiWorkflow
-	if err := r.client.Data(ctx, http.MethodGet, workflowPath(state.ID.ValueString()), nil, nil, &w); err != nil {
+	gr, err := r.client.SDK.WorkflowsGetWithResponse(ctx, state.ID.ValueString(), nil)
+	if err == nil {
+		err = decodeResponse("read workflow", gr.StatusCode(), gr.Body, &w)
+	}
+	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
@@ -146,7 +158,11 @@ func (r *WorkflowResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 	var w apiWorkflow
-	if err := r.client.Data(ctx, http.MethodPatch, workflowPath(plan.ID.ValueString()), nil, body, &w); err != nil {
+	ur, err := r.client.SDK.WorkflowsUpdateWithBodyWithResponse(ctx, plan.ID.ValueString(), nil, "application/json", client.JSONBody(body))
+	if err == nil {
+		err = decodeResponse("update workflow", ur.StatusCode(), ur.Body, &w)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Failed to update workflow", err.Error())
 		return
 	}
@@ -160,7 +176,11 @@ func (r *WorkflowResource) Delete(ctx context.Context, req resource.DeleteReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Data(ctx, http.MethodDelete, workflowPath(state.ID.ValueString()), nil, nil, nil)
+	dr, err := r.client.SDK.WorkflowsDeleteWithResponse(ctx, state.ID.ValueString(), nil)
+	if err == nil {
+		// The delete response body is not used.
+		err = client.Check("delete workflow", dr.StatusCode(), dr.Body, true)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to delete workflow", err.Error())
 	}
@@ -170,8 +190,19 @@ func (r *WorkflowResource) ImportState(ctx context.Context, req resource.ImportS
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
 }
 
-func workflowPath(id string) string {
-	return "/v1/workflows/" + url.PathEscape(id)
+// decodeResponse checks a workflow response and decodes its body into out.
+// ponytail: it decodes the body again, into this package's types, because the
+// generated rawtree.SinkView is a oneOf union of three numbered types and
+// toModel reads the settings of every sink type from one struct.
+func decodeResponse(op string, status int, body []byte, out any) error {
+	if err := client.Check(op, status, body, true); err != nil {
+		return err
+	}
+	if json.Unmarshal(body, out) != nil {
+		// The body is not printed: HTTP sink headers can hold secrets.
+		return client.Check(op, status, body, false)
+	}
+	return nil
 }
 
 // requestBody builds a WorkflowDefinition, also valid as a full UpdateWorkflow:
