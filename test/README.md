@@ -16,15 +16,7 @@ terraform init
 terraform apply
 ```
 
-This creates an S3 bucket with sample data, a WAFv2 Web ACL, and a CloudFront
-distribution for testing:
-
-```
-s3://rawtree-provider-test-<suffix>/
-├── data/json/events.json      # JSON array
-├── data/json/logs.jsonl       # JSONL (newline-delimited)
-└── data/csv/metrics.csv       # CSV
-```
+This creates a WAFv2 Web ACL and a CloudFront distribution for testing.
 
 ## 2. Run acceptance tests
 
@@ -32,7 +24,6 @@ Copy the output from `terraform apply` and add your Rawtree credentials:
 
 ```sh
 # From terraform output
-export RAWTREE_TEST_S3_BUCKET="rawtree-provider-test-..."
 export RAWTREE_TEST_WAF_WEB_ACL_ARN="arn:aws:wafv2:..."
 export RAWTREE_TEST_CF_DISTRIBUTION_ID="E23M245BXXXXXX"
 export AWS_REGION="us-east-1"
@@ -40,9 +31,6 @@ export AWS_REGION="us-east-1"
 # Your Rawtree credentials
 export RAWTREE_API_KEY="rt_..."
 export RAWTREE_DATABASE="my_database"  # optional, defaults to the API key database
-
-# Run S3 ingestion tests
-TF_ACC=1 go test -v -timeout 30m ./internal/resources/s3_ingestion/
 
 # Run WAF ingestion tests (all: unit + infra provisioning + E2E data validation)
 TF_ACC=1 go test -v -timeout 45m ./internal/resources/waf_ingestion/
@@ -180,15 +168,3 @@ See [lab/README.md](lab/README.md) for details.
 cd test/setup
 terraform destroy
 ```
-
-## Test data
-
-The `data/` directory contains sample files used by the tests:
-
-| File | Format | Description |
-|------|--------|-------------|
-| `events.json` | JSON | Array of page view/click/signup events |
-| `metrics.csv` | CSV | Server metrics (CPU, memory, disk) |
-| `logs.jsonl` | JSONL | Application log entries |
-
-You can add more test files here — they'll be uploaded to S3 on next `terraform apply`.
