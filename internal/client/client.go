@@ -63,12 +63,18 @@ func IsAPIError(err error, status int, message string) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == status && apiErr.Message == message
 }
 
+// UserAgent is the SDK option that every SDK client of the provider uses.
+var UserAgent = rawtree.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+	req.Header.Set("User-Agent", "terraform-provider-rawtree")
+	return nil
+})
+
 // New creates a new RawtreeClient.
 func New(apiKey, accessToken, apiURL, org, cluster, database, project string) *RawtreeClient {
 	apiURL = strings.TrimRight(apiURL, "/")
-	// ponytail: rawtree.New fails only on a bad ClientOption, and none are passed.
-	sdk, _ := rawtree.New(apiURL, apiKey)
-	userSDK, _ := rawtree.New(apiURL, accessToken)
+	// ponytail: rawtree.New fails only on a bad ClientOption, and UserAgent cannot fail.
+	sdk, _ := rawtree.New(apiURL, apiKey, UserAgent)
+	userSDK, _ := rawtree.New(apiURL, accessToken, UserAgent)
 	return &RawtreeClient{
 		APIKey:       apiKey,
 		AccessToken:  accessToken,
@@ -80,6 +86,19 @@ func New(apiKey, accessToken, apiURL, org, cluster, database, project string) *R
 		SDK:          sdk,
 		UserSDK:      userSDK,
 	}
+}
+
+// Check returns the error of a typed SDK call: the API error, or an error
+// when a 2xx response has no JSON body that the SDK could decode.
+func Check(op string, status int, body []byte, decoded bool) error {
+	if err := rawtree.CheckResponse(status, body); err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if !decoded {
+		// The body is not printed: some responses contain secrets, such as new API keys.
+		return fmt.Errorf("%s: unexpected response from the RawTree API (status %d)", op, status)
+	}
+	return nil
 }
 
 // DatabaseOr returns database, else the provider default. An empty result
@@ -294,7 +313,6 @@ func (c *RawtreeClient) do(ctx context.Context, cw *rawtree.ClientWithResponses,
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "terraform-provider-rawtree")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -325,4 +343,11 @@ func (c *RawtreeClient) do(ctx context.Context, cw *rawtree.ClientWithResponses,
 		return fmt.Errorf("%s %s: decode response: %w", method, path, err)
 	}
 	return nil
+}
+
+// JSONBody encodes a request body that a resource builds itself.
+// ponytail: the bodies hold only strings, booleans, numbers, slices and maps of them, so Marshal cannot fail.
+func JSONBody(v any) io.Reader {
+	b, _ := json.Marshal(v)
+	return bytes.NewReader(b)
 }

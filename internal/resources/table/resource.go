@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -17,6 +16,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -46,17 +47,6 @@ type TableModel struct {
 	ReplacingEnable  types.Bool   `tfsdk:"replacing_enable"`
 	StoredSortingKey types.String `tfsdk:"stored_sorting_key"`
 	StoredTTL        types.String `tfsdk:"stored_ttl"`
-}
-
-// tableResponse is the shared part of the create, update and describe responses.
-type tableResponse struct {
-	Database   string  `json:"database"`
-	SortingKey string  `json:"sorting_key"`
-	TTL        *string `json:"ttl"`
-}
-
-type tableSettings struct {
-	ReplacingEnable *bool `json:"replacing_enable"`
 }
 
 func (r *TableResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -188,27 +178,31 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 		}
 		body["settings"] = settings
 	}
-	var out tableResponse
-	if err := r.client.Data(ctx, http.MethodPost, "/v1/tables", dbQuery(database), body, &out); err != nil {
+	cr, err := r.client.SDK.TablesCreateWithBodyWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+	if err == nil {
+		err = client.Check("create table", cr.StatusCode(), cr.Body, cr.JSON201 != nil)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating table", err.Error())
 		return
 	}
+	out := cr.JSON201
 	// The API reports the database it used, which also covers the key's default.
 	if out.Database != "" {
 		database = out.Database
 	}
 	plan.Database = optionalString(database)
 	plan.ID = types.StringValue(tableID(database, name))
-	applyMutation(&plan, &out)
+	applyMutation(&plan, out.SortingKey, out.Ttl)
 	// Set the state now so a failed settings call does not orphan the table.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 
-	settings, err := r.applyReplacing(ctx, database, name, plan.ReplacingEnable)
+	replacing, err := r.applyReplacing(ctx, database, name, plan.ReplacingEnable)
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating table settings", err.Error())
 		return
 	}
-	plan.ReplacingEnable = types.BoolPointerValue(settings.ReplacingEnable)
+	plan.ReplacingEnable = types.BoolPointerValue(replacing)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -221,10 +215,10 @@ func (r *TableResource) Read(ctx context.Context, req resource.ReadRequest, resp
 	database := state.Database.ValueString()
 	name := state.Name.ValueString()
 
-	var out struct {
-		Table tableResponse `json:"table"`
+	dr, err := r.client.SDK.TablesDescribeWithResponse(ctx, name, &rawtree.TablesDescribeParams{Database: optionalPtr(database)})
+	if err == nil {
+		err = client.Check("read table", dr.StatusCode(), dr.Body, dr.JSON200 != nil)
 	}
-	err := r.client.Data(ctx, http.MethodGet, tablePath(name), dbQuery(database), nil, &out)
 	if client.IsNotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -233,23 +227,24 @@ func (r *TableResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		resp.Diagnostics.AddError("Error reading table", err.Error())
 		return
 	}
+	t := dr.JSON200.Table
 	// Keep the configured expression while the stored form has not changed,
 	// because the engine rewrites expressions (for example INTERVAL 1 DAY).
-	if !equalPtr(state.StoredSortingKey, &out.Table.SortingKey) {
-		state.SortingKey = types.StringValue(out.Table.SortingKey)
+	if !equalPtr(state.StoredSortingKey, &t.SortingKey) {
+		state.SortingKey = types.StringValue(t.SortingKey)
 	}
-	if !equalPtr(state.StoredTTL, out.Table.TTL) {
-		state.TTL = types.StringPointerValue(out.Table.TTL)
+	if !equalPtr(state.StoredTTL, t.Ttl) {
+		state.TTL = types.StringPointerValue(t.Ttl)
 	}
-	state.StoredSortingKey = types.StringValue(out.Table.SortingKey)
-	state.StoredTTL = types.StringPointerValue(out.Table.TTL)
+	state.StoredSortingKey = types.StringValue(t.SortingKey)
+	state.StoredTTL = types.StringPointerValue(t.Ttl)
 
-	var settings tableSettings
-	if err := r.client.Data(ctx, http.MethodGet, tablePath(name)+"/settings", dbQuery(database), nil, &settings); err != nil {
+	replacing, err := r.replacingEnable(ctx, database, name)
+	if err != nil {
 		resp.Diagnostics.AddError("Error reading table settings", err.Error())
 		return
 	}
-	state.ReplacingEnable = types.BoolPointerValue(settings.ReplacingEnable)
+	state.ReplacingEnable = types.BoolPointerValue(replacing)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -305,11 +300,16 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	// Save each applied field, so a later failure does not hide the earlier changes.
 	done := state
 	for _, body := range patches {
-		var out tableResponse
-		if err := r.client.Data(ctx, http.MethodPatch, tablePath(name), dbQuery(database), body, &out); err != nil {
+		// Not the typed UpdateTableRequest: it sends null for the other fields, and the API accepts one field per request.
+		ur, err := r.client.SDK.TablesUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+		if err == nil {
+			err = client.Check("update table", ur.StatusCode(), ur.Body, ur.JSON200 != nil)
+		}
+		if err != nil {
 			resp.Diagnostics.AddError("Error updating table", err.Error())
 			return
 		}
+		out := ur.JSON200
 		switch {
 		case body["sorting_key"] != nil:
 			done.SortingKey = plan.SortingKey
@@ -319,7 +319,7 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 			done.SettingsJSON = plan.SettingsJSON
 		}
 		done.StoredSortingKey = types.StringValue(out.SortingKey)
-		done.StoredTTL = types.StringPointerValue(out.TTL)
+		done.StoredTTL = types.StringPointerValue(out.Ttl)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &done)...)
 	}
 	plan.StoredSortingKey = done.StoredSortingKey
@@ -329,12 +329,12 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	if replacing.Equal(state.ReplacingEnable) {
 		replacing = types.BoolNull()
 	}
-	settings, err := r.applyReplacing(ctx, database, name, replacing)
+	stored, err := r.applyReplacing(ctx, database, name, replacing)
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating table settings", err.Error())
 		return
 	}
-	plan.ReplacingEnable = types.BoolPointerValue(settings.ReplacingEnable)
+	plan.ReplacingEnable = types.BoolPointerValue(stored)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -344,7 +344,11 @@ func (r *TableResource) Delete(ctx context.Context, req resource.DeleteRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Data(ctx, http.MethodDelete, tablePath(state.Name.ValueString()), dbQuery(state.Database.ValueString()), nil, nil)
+	dr, err := r.client.SDK.TablesDeleteWithResponse(ctx, state.Name.ValueString(), &rawtree.TablesDeleteParams{Database: optionalPtr(state.Database.ValueString())})
+	if err == nil {
+		// The delete response body is not used.
+		err = client.Check("delete table", dr.StatusCode(), dr.Body, true)
+	}
 	// The API returns 400, not 404, when the table does not exist.
 	if err != nil && !client.IsNotFound(err) && !client.IsAPIError(err, http.StatusBadRequest, "Table not found.") {
 		resp.Diagnostics.AddError("Error deleting table", err.Error())
@@ -371,29 +375,43 @@ func (r *TableResource) ImportState(ctx context.Context, req resource.ImportStat
 }
 
 // applyReplacing sets replacing_enable when it is known, then returns the
-// effective table settings.
-func (r *TableResource) applyReplacing(ctx context.Context, database, name string, value types.Bool) (*tableSettings, error) {
+// effective value.
+func (r *TableResource) applyReplacing(ctx context.Context, database, name string, value types.Bool) (*bool, error) {
 	if known(value) {
 		body := map[string]bool{"replacing_enable": value.ValueBool()}
-		if err := r.client.Data(ctx, http.MethodPatch, tablePath(name)+"/settings", dbQuery(database), body, nil); err != nil {
+		sr, err := r.client.SDK.TablesSettingsUpdateWithBodyWithResponse(ctx, name, &rawtree.TablesSettingsUpdateParams{Database: optionalPtr(database)}, "application/json", client.JSONBody(body))
+		if err == nil {
+			// The settings update response body is not used.
+			err = client.Check("update table settings", sr.StatusCode(), sr.Body, true)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
-	var settings tableSettings
-	if err := r.client.Data(ctx, http.MethodGet, tablePath(name)+"/settings", dbQuery(database), nil, &settings); err != nil {
+	return r.replacingEnable(ctx, database, name)
+}
+
+// replacingEnable reads replacing_enable from the table settings. Nil means
+// that the table engine does not support it.
+func (r *TableResource) replacingEnable(ctx context.Context, database, name string) (*bool, error) {
+	gr, err := r.client.SDK.TablesSettingsGetWithResponse(ctx, name, &rawtree.TablesSettingsGetParams{Database: optionalPtr(database)})
+	if err == nil {
+		err = client.Check("read table settings", gr.StatusCode(), gr.Body, gr.JSON200 != nil)
+	}
+	if err != nil {
 		return nil, err
 	}
-	return &settings, nil
+	return gr.JSON200.ReplacingEnable, nil
 }
 
 // applyMutation stores the API form of the expressions. Configured values are
 // kept so the state matches the plan; unknown ones take the API value.
-func applyMutation(m *TableModel, out *tableResponse) {
+func applyMutation(m *TableModel, sortingKey string, ttl *string) {
 	if m.SortingKey.IsUnknown() {
-		m.SortingKey = types.StringValue(out.SortingKey)
+		m.SortingKey = types.StringValue(sortingKey)
 	}
-	m.StoredSortingKey = types.StringValue(out.SortingKey)
-	m.StoredTTL = types.StringPointerValue(out.TTL)
+	m.StoredSortingKey = types.StringValue(sortingKey)
+	m.StoredTTL = types.StringPointerValue(ttl)
 }
 
 // parseSettings decodes settings_json and checks the value types the API accepts.
@@ -445,16 +463,12 @@ func (settingsSemanticEqual) PlanModifyString(_ context.Context, req planmodifie
 	}
 }
 
-func tablePath(name string) string {
-	return "/v1/tables/" + url.PathEscape(name)
-}
-
-// dbQuery omits the database when it is empty, so the API key's database applies.
-func dbQuery(database string) url.Values {
+// optionalPtr omits the database parameter when it is empty, so the API key's database applies.
+func optionalPtr(database string) *string {
 	if database == "" {
 		return nil
 	}
-	return url.Values{"database": {database}}
+	return &database
 }
 
 func tableID(database, name string) string {
