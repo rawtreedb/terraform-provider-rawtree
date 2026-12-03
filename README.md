@@ -6,21 +6,11 @@ Use this provider to build AWS pipelines that ingest data into [RawTree](https:/
 
 | Resource | Description |
 |----------|-------------|
-| [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md) | Deprecated. Batch + streaming ingestion from S3 via Glue, Lambda, and EventBridge |
 | [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md) | Supabase Postgres CDC ingestion via ECS Fargate |
 | [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md) | Real-time AWS WAF log streaming via Kinesis Data Firehose |
 | [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md) | Real-time CloudFront access log streaming via Kinesis and Firehose |
 
 ## Features
-
-### S3 Ingestion (`rawtree_s3_ingestion`)
-
-Deprecated: it works only with the v1 ingest API and gets no new features.
-
-- **Batch ingestion**: Automatically ingest all existing objects from an S3 bucket/prefix into a Rawtree table using AWS Glue
-- **Ongoing ingestion**: Set up EventBridge + Lambda to automatically ingest new objects as they arrive
-- **Format support**: JSON, CSV, and Parquet (including gzipped variants)
-- **Presigned URL ingestion**: Files are ingested via presigned URLs — Rawtree downloads directly from S3, no data passes through Glue/Lambda
 
 ### WAF Ingestion (`rawtree_waf_ingestion`)
 
@@ -82,22 +72,11 @@ provider "rawtree" {
 
 ### Upgrade from 0.1
 
-RawTree no longer has projects. Remove `project` from the provider block, and remove `organization` and `project` from the ingestion resources. Set `database` if you do not use the API key's database. The first `terraform apply` updates each WAF, CloudFront and S3 pipeline in place to the new ingest URL. It does not replace AWS resources. `rawtree_supabase_cdc_ingestion` still reads the deprecated `project` value.
+RawTree no longer has projects. Remove `project` from the provider block, and remove `organization` and `project` from the ingestion resources. Set `database` if you do not use the API key's database. The first `terraform apply` updates each WAF and CloudFront pipeline in place to the new ingest URL. It does not replace AWS resources. `rawtree_supabase_cdc_ingestion` still reads the deprecated `project` value.
+
+`rawtree_s3_ingestion` is removed, because RawTree moves S3 ingestion to connectors. Destroy these pipelines with version 0.1 before the upgrade. As an alternative, run `terraform state rm` and delete the Glue job, the Lambda function, the EventBridge rule and the IAM roles by hand.
 
 ## Quick Start
-
-### S3 Ingestion
-
-```hcl
-resource "rawtree_s3_ingestion" "events" {
-  table        = "events"
-  bucket       = "my-data-bucket"
-  prefix       = "data/events/"
-  file_pattern = ".*\\.json$"
-  format       = "json"
-  region       = "us-east-1"
-}
-```
 
 ### WAF Log Ingestion
 
@@ -139,7 +118,6 @@ resource "rawtree_supabase_cdc_ingestion" "orders" {
 ```
 
 See the full resource documentation for detailed schema, AWS resources created, and configuration options:
-- [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md)
 - [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md)
 - [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md)
 - [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md)
@@ -163,28 +141,6 @@ The AWS credentials used to run Terraform need different permissions depending o
     "arn:aws:iam::*:role/rawtree-*",
     "arn:aws:iam::*:policy/rawtree-*"
   ]
-}
-```
-
-### For `rawtree_s3_ingestion`
-
-Glue, Lambda, EventBridge, and S3 permissions. See [`docs/resources/s3_ingestion.md`](docs/resources/s3_ingestion.md) for the full list of AWS resources created.
-
-```json
-{
-  "Sid": "S3Ingestion",
-  "Effect": "Allow",
-  "Action": [
-    "glue:CreateJob", "glue:DeleteJob", "glue:GetJob", "glue:GetJobRun",
-    "glue:GetJobRuns", "glue:StartJobRun", "glue:BatchStopJobRun",
-    "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction",
-    "lambda:UpdateFunctionConfiguration", "lambda:AddPermission",
-    "events:PutRule", "events:DeleteRule", "events:DescribeRule",
-    "events:PutTargets", "events:RemoveTargets",
-    "s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:HeadObject",
-    "s3:PutBucketNotificationConfiguration", "s3:GetBucketNotificationConfiguration"
-  ],
-  "Resource": "*"
 }
 ```
 
@@ -272,7 +228,6 @@ go test -v ./...
 
 # Acceptance tests (requires AWS + Rawtree credentials)
 # See test/README.md for setup instructions
-TF_ACC=1 go test -v -timeout 30m ./internal/resources/s3_ingestion/
 TF_ACC=1 go test -v -timeout 30m ./internal/resources/waf_ingestion/
 TF_ACC=1 go test -v -timeout 30m ./internal/resources/cloudfront_ingestion/
 ```
