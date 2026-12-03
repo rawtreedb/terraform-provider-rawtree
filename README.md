@@ -6,7 +6,7 @@ Use this provider to build AWS pipelines that ingest data into [RawTree](https:/
 
 | Resource | Description |
 |----------|-------------|
-| [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md) | Batch + streaming ingestion from S3 via Glue, Lambda, and EventBridge |
+| [`rawtree_s3_ingestion`](docs/resources/s3_ingestion.md) | Deprecated. Batch + streaming ingestion from S3 via Glue, Lambda, and EventBridge |
 | [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md) | Supabase Postgres CDC ingestion via ECS Fargate |
 | [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md) | Real-time AWS WAF log streaming via Kinesis Data Firehose |
 | [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md) | Real-time CloudFront access log streaming via Kinesis and Firehose |
@@ -14,6 +14,8 @@ Use this provider to build AWS pipelines that ingest data into [RawTree](https:/
 ## Features
 
 ### S3 Ingestion (`rawtree_s3_ingestion`)
+
+Deprecated: it works only with the v1 ingest API and gets no new features.
 
 - **Batch ingestion**: Automatically ingest all existing objects from an S3 bucket/prefix into a Rawtree table using AWS Glue
 - **Ongoing ingestion**: Set up EventBridge + Lambda to automatically ingest new objects as they arrive
