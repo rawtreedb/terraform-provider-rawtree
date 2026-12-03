@@ -3,10 +3,9 @@ package api_key
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -17,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -48,22 +48,9 @@ type APIKeyModel struct {
 	CreatedAt     types.String `tfsdk:"created_at"`
 }
 
-// apiKey is the shared part of the create response and the list items.
-type apiKey struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Token         string   `json:"token"`
-	Permission    *string  `json:"permission"`
-	DatabaseRoles []string `json:"database_roles"`
-	ExpiresAt     *string  `json:"expires_at"`
-	PrincipalType *string  `json:"principal_type"`
-	PrincipalID   *string  `json:"principal_id"`
-	CreatedAt     string   `json:"created_at"`
-	Database      struct {
-		Name string `json:"name"`
-	} `json:"database"`
-}
-
+// createAPIKeyRequest leaves out unset fields. The typed
+// rawtree.CreateApiKeyRequest sends them as null, and it would also
+// reformat expires_at.
 type createAPIKeyRequest struct {
 	Name          string   `json:"name"`
 	Permission    *string  `json:"permission,omitempty"`
@@ -188,31 +175,34 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 			return
 		}
 	}
-	var query url.Values
-	database := r.client.Database
-	if p := knownPointer(plan.Database); p != nil {
-		database = *p
-	}
-	if database != "" {
-		query = url.Values{"database": {database}}
+	params := &rawtree.ApiKeysCreateParams{Database: knownPointer(plan.Database)}
+	if params.Database == nil && r.client.Database != "" {
+		params.Database = &r.client.Database
 	}
 
-	var out apiKey
-	if err := r.client.Data(ctx, http.MethodPost, "/v1/api-keys", query, body, &out); err != nil {
+	cr, err := r.client.SDK.ApiKeysCreateWithBodyWithResponse(ctx, params, "application/json", client.JSONBody(body))
+	if err == nil {
+		err = client.Check("create API key", cr.StatusCode(), cr.Body, cr.JSON200 != nil)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating API key", err.Error())
 		return
 	}
+	out := cr.JSON200
 	plan.Token = types.StringValue(out.Token)
 	// The create response has no created_at.
 	plan.CreatedAt = types.StringNull()
-	applyKey(ctx, &plan, &out)
+	applyKey(ctx, &plan, rawtree.ApiKeyItem{
+		Id: out.Id, Name: out.Name, Database: out.Database, DatabaseRoles: out.DatabaseRoles, ExpiresAt: out.ExpiresAt,
+		Permission: out.Permission, PrincipalId: out.PrincipalId, PrincipalType: out.PrincipalType,
+	})
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Fill created_at from the list; the key exists even if this fails.
-	key, err := r.find(ctx, out.ID)
+	key, err := r.find(ctx, out.Id)
 	if err != nil {
 		resp.Diagnostics.AddWarning("Error reading API key", err.Error())
 		return
@@ -239,7 +229,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 	// The list token is never written to state: only the create response has the secret.
-	applyKey(ctx, &state, key)
+	applyKey(ctx, &state, *key)
 	state.CreatedAt = types.StringValue(key.CreatedAt)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -255,7 +245,16 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Data(ctx, http.MethodDelete, "/v1/api-keys/"+url.PathEscape(state.ID.ValueString()), nil, nil, nil)
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Error deleting API key", fmt.Sprintf("invalid API key ID %q: %v", state.ID.ValueString(), err))
+		return
+	}
+	dr, err := r.client.SDK.ApiKeysDeleteWithResponse(ctx, id, nil)
+	if err == nil {
+		// The delete response body is not used.
+		err = client.Check("delete API key", dr.StatusCode(), dr.Body, true)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting API key", err.Error())
 	}
@@ -266,50 +265,53 @@ func (r *APIKeyResource) ImportState(ctx context.Context, req resource.ImportSta
 }
 
 // find lists the cluster's API keys and returns the one with the ID, or nil.
-func (r *APIKeyResource) find(ctx context.Context, id string) (*apiKey, error) {
-	var out struct {
-		Keys []apiKey `json:"keys"`
+func (r *APIKeyResource) find(ctx context.Context, id string) (*rawtree.ApiKeyItem, error) {
+	lr, err := r.client.SDK.ApiKeysListWithResponse(ctx, nil)
+	if err == nil {
+		err = client.Check("list API keys", lr.StatusCode(), lr.Body, lr.JSON200 != nil)
 	}
-	if err := r.client.Data(ctx, http.MethodGet, "/v1/api-keys", nil, nil, &out); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	for i := range out.Keys {
-		if out.Keys[i].ID == id {
-			return &out.Keys[i], nil
+	for i, k := range lr.JSON200.Keys {
+		if k.Id == id {
+			return &lr.JSON200.Keys[i], nil
 		}
 	}
 	return nil, nil
 }
 
 // applyKey copies the API view into the model, except the token.
-func applyKey(ctx context.Context, m *APIKeyModel, k *apiKey) {
-	m.ID = types.StringValue(k.ID)
+func applyKey(ctx context.Context, m *APIKeyModel, k rawtree.ApiKeyItem) {
+	m.ID = types.StringValue(k.Id)
 	m.Name = types.StringValue(k.Name)
 	m.Database = types.StringValue(k.Database.Name)
-	m.Permission = types.StringPointerValue(k.Permission)
-	m.PrincipalType = types.StringPointerValue(k.PrincipalType)
-	m.PrincipalID = types.StringPointerValue(k.PrincipalID)
-	if len(k.DatabaseRoles) == 0 {
+	m.Permission = types.StringPointerValue((*string)(k.Permission))
+	m.PrincipalType = types.StringPointerValue((*string)(k.PrincipalType))
+	m.PrincipalID = types.StringNull()
+	if k.PrincipalId != nil {
+		m.PrincipalID = types.StringValue(k.PrincipalId.String())
+	}
+	if k.DatabaseRoles == nil || len(*k.DatabaseRoles) == 0 {
 		m.DatabaseRoles = types.SetNull(types.StringType)
 	} else {
-		m.DatabaseRoles, _ = types.SetValueFrom(ctx, types.StringType, k.DatabaseRoles)
+		m.DatabaseRoles, _ = types.SetValueFrom(ctx, types.StringType, *k.DatabaseRoles)
 	}
 	// The API returns UTC; keep the configured form while it is the same instant.
 	if !sameInstant(m.ExpiresAt, k.ExpiresAt) {
-		m.ExpiresAt = types.StringPointerValue(k.ExpiresAt)
+		m.ExpiresAt = types.StringNull()
+		if k.ExpiresAt != nil {
+			m.ExpiresAt = types.StringValue(k.ExpiresAt.Format(time.RFC3339Nano))
+		}
 	}
 }
 
-func sameInstant(configured types.String, api *string) bool {
+func sameInstant(configured types.String, api *time.Time) bool {
 	if configured.IsNull() || configured.IsUnknown() || api == nil {
 		return (configured.IsNull() || configured.IsUnknown()) && api == nil
 	}
-	a, errA := time.Parse(time.RFC3339, configured.ValueString())
-	b, errB := time.Parse(time.RFC3339, *api)
-	if errA != nil || errB != nil {
-		return configured.ValueString() == *api
-	}
-	return a.Equal(b)
+	a, err := time.Parse(time.RFC3339, configured.ValueString())
+	return err == nil && a.Equal(*api)
 }
 
 func knownPointer(v types.String) *string {

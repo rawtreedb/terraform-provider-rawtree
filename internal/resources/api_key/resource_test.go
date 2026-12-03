@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	fwschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -47,6 +48,10 @@ type fakeAPI struct {
 
 func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer rt_test" || r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
+			t.Errorf("headers: %v", r.Header)
+		}
+		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/api-keys":
 			f.query = r.URL.RawQuery
@@ -177,5 +182,18 @@ func TestImportAndMissing(t *testing.T) {
 	r.Read(ctx, resource.ReadRequest{State: readResp.State}, missing)
 	if !missing.State.Raw.IsNull() {
 		t.Error("missing key should be removed from state")
+	}
+}
+
+// An imported ID that is not a UUID fails the delete without a request.
+func TestDeleteRejectsInvalidID(t *testing.T) {
+	ctx := context.Background()
+	r, _, s := setup(t)
+	state := tfsdk.State{Schema: s, Raw: nullRaw(s)}
+	state.SetAttribute(ctx, path.Root("id"), "not-a-uuid")
+	resp := &resource.DeleteResponse{}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("want an error for an invalid ID")
 	}
 }

@@ -3,8 +3,6 @@ package database
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -13,6 +11,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -43,30 +43,6 @@ type S3StorageModel struct {
 	BackupsBucket types.String `tfsdk:"backups_bucket"`
 	BackupsPath   types.String `tfsdk:"backups_path"`
 	RoleARN       types.String `tfsdk:"role_arn"`
-}
-
-type s3Destination struct {
-	Bucket string `json:"bucket"`
-	Path   string `json:"path"`
-}
-
-type s3StorageInput struct {
-	Data    s3Destination `json:"data"`
-	Backups s3Destination `json:"backups"`
-	RoleARN string        `json:"role_arn"`
-}
-
-type createDatabaseRequest struct {
-	Name      string          `json:"name"`
-	S3Storage *s3StorageInput `json:"s3_storage,omitempty"`
-}
-
-type databaseItem struct {
-	Name      string `json:"name"`
-	S3Storage *struct {
-		Data    s3Destination `json:"data"`
-		Backups s3Destination `json:"backups"`
-	} `json:"s3_storage"`
 }
 
 func (r *DatabaseResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -168,20 +144,20 @@ func (r *DatabaseResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	body := createDatabaseRequest{Name: plan.Name.ValueString()}
+	body := rawtree.CreateDatabaseRequest{Name: plan.Name.ValueString()}
 	if s := plan.S3Storage; s != nil {
-		body.S3Storage = &s3StorageInput{
-			Data:    s3Destination{Bucket: s.DataBucket.ValueString(), Path: s.DataPath.ValueString()},
-			Backups: s3Destination{Bucket: s.BackupsBucket.ValueString(), Path: s.BackupsPath.ValueString()},
-			RoleARN: s.RoleARN.ValueString(),
+		// An unknown path is sent as "", the API default.
+		body.S3Storage = &rawtree.S3StorageInput{
+			Data:    rawtree.S3StorageDestinationInput{Bucket: s.DataBucket.ValueString(), Path: new(s.DataPath.ValueString())},
+			Backups: rawtree.S3StorageDestinationInput{Bucket: s.BackupsBucket.ValueString(), Path: new(s.BackupsPath.ValueString())},
+			RoleArn: s.RoleARN.ValueString(),
 		}
 	}
-	var out struct {
-		Database struct {
-			Name string `json:"name"`
-		} `json:"database"`
+	cr, err := r.client.SDK.DatabasesCreateWithResponse(ctx, nil, body)
+	if err == nil {
+		err = client.Check("create database", cr.StatusCode(), cr.Body, cr.JSON200 != nil)
 	}
-	if err := r.client.Data(ctx, http.MethodPost, "/v1/databases", nil, body, &out); err != nil {
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating database", err.Error())
 		return
 	}
@@ -244,7 +220,11 @@ func (r *DatabaseResource) Delete(ctx context.Context, req resource.DeleteReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.Data(ctx, http.MethodDelete, "/v1/databases/"+url.PathEscape(state.ID.ValueString()), nil, nil, nil)
+	dr, err := r.client.SDK.DatabasesDeleteWithResponse(ctx, state.ID.ValueString(), nil)
+	if err == nil {
+		// The delete response body is not used.
+		err = client.Check("delete database", dr.StatusCode(), dr.Body, true)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting database", err.Error())
 	}
@@ -256,16 +236,17 @@ func (r *DatabaseResource) ImportState(ctx context.Context, req resource.ImportS
 }
 
 // find lists the databases and returns the named one, or nil.
-func (r *DatabaseResource) find(ctx context.Context, name string) (*databaseItem, error) {
-	var out struct {
-		Databases []databaseItem `json:"databases"`
+func (r *DatabaseResource) find(ctx context.Context, name string) (*rawtree.DatabaseListItem, error) {
+	lr, err := r.client.SDK.DatabasesListWithResponse(ctx, nil)
+	if err == nil {
+		err = client.Check("list databases", lr.StatusCode(), lr.Body, lr.JSON200 != nil)
 	}
-	if err := r.client.Data(ctx, http.MethodGet, "/v1/databases", nil, nil, &out); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	for i := range out.Databases {
-		if out.Databases[i].Name == name {
-			return &out.Databases[i], nil
+	for i := range lr.JSON200.Databases {
+		if lr.JSON200.Databases[i].Name == name {
+			return &lr.JSON200.Databases[i], nil
 		}
 	}
 	return nil, nil
@@ -275,7 +256,7 @@ func (r *DatabaseResource) find(ctx context.Context, name string) (*databaseItem
 // it is kept from the model. Paths that only differ in leading or trailing
 // slashes keep the model value, so a normalised path does not replace the
 // database.
-func applyItem(m *DatabaseModel, item *databaseItem) {
+func applyItem(m *DatabaseModel, item *rawtree.DatabaseListItem) {
 	m.ID = types.StringValue(item.Name)
 	m.Name = types.StringValue(item.Name)
 	if item.S3Storage == nil {
