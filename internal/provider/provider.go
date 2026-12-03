@@ -22,7 +22,6 @@ import (
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/database"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/federation_issuer"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/federation_rule"
-	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/s3_ingestion"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/service_account"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/supabase_cdc_ingestion"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/table"
@@ -168,7 +167,6 @@ func (p *RawtreeProvider) Resources(_ context.Context) []func() resource.Resourc
 		table.NewResource,
 		workflow.NewResource,
 		cloudfront_ingestion.NewResource,
-		s3_ingestion.NewResource,
 		supabase_cdc_ingestion.NewResource,
 		waf_ingestion.NewResource,
 	}
