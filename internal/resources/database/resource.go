@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
@@ -147,11 +148,11 @@ func (r *DatabaseResource) Create(ctx context.Context, req resource.CreateReques
 	body := rawtree.CreateDatabaseRequest{Name: plan.Name.ValueString()}
 	if s := plan.S3Storage; s != nil {
 		// An unknown path is sent as "", the API default.
-		body.S3Storage = &rawtree.S3StorageInput{
+		body.S3Storage = nullable.NewNullableWithValue(rawtree.S3StorageInput{
 			Data:    rawtree.S3StorageDestinationInput{Bucket: s.DataBucket.ValueString(), Path: new(s.DataPath.ValueString())},
 			Backups: rawtree.S3StorageDestinationInput{Bucket: s.BackupsBucket.ValueString(), Path: new(s.BackupsPath.ValueString())},
 			RoleArn: s.RoleARN.ValueString(),
-		}
+		})
 	}
 	cr, err := r.client.SDK.DatabasesCreateWithResponse(ctx, nil, body)
 	if err == nil {
@@ -171,8 +172,10 @@ func (r *DatabaseResource) Create(ctx context.Context, req resource.CreateReques
 			return
 		}
 		dataPath, backupsPath := "", ""
-		if item != nil && item.S3Storage != nil {
-			dataPath, backupsPath = item.S3Storage.Data.Path, item.S3Storage.Backups.Path
+		if item != nil {
+			// GetOrEmpty gives empty paths for a null or missing s3_storage.
+			st := item.S3Storage.GetOrEmpty()
+			dataPath, backupsPath = st.Data.Path, st.Backups.Path
 		}
 		if s.DataPath.IsUnknown() {
 			s.DataPath = types.StringValue(dataPath)
@@ -259,7 +262,9 @@ func (r *DatabaseResource) find(ctx context.Context, name string) (*rawtree.Data
 func applyItem(m *DatabaseModel, item *rawtree.DatabaseListItem) {
 	m.ID = types.StringValue(item.Name)
 	m.Name = types.StringValue(item.Name)
-	if item.S3Storage == nil {
+	st, err := item.S3Storage.Get()
+	if err != nil {
+		// Null or missing: the database uses the cluster storage.
 		m.S3Storage = nil
 		return
 	}
@@ -268,10 +273,10 @@ func applyItem(m *DatabaseModel, item *rawtree.DatabaseListItem) {
 		prev = &S3StorageModel{RoleARN: types.StringNull()}
 	}
 	m.S3Storage = &S3StorageModel{
-		DataBucket:    keepBucket(prev.DataBucket, item.S3Storage.Data.Bucket),
-		DataPath:      keepPath(prev.DataPath, item.S3Storage.Data.Path),
-		BackupsBucket: keepBucket(prev.BackupsBucket, item.S3Storage.Backups.Bucket),
-		BackupsPath:   keepPath(prev.BackupsPath, item.S3Storage.Backups.Path),
+		DataBucket:    keepBucket(prev.DataBucket, st.Data.Bucket),
+		DataPath:      keepPath(prev.DataPath, st.Data.Path),
+		BackupsBucket: keepBucket(prev.BackupsBucket, st.Backups.Bucket),
+		BackupsPath:   keepPath(prev.BackupsPath, st.Backups.Path),
 		RoleARN:       prev.RoleARN,
 	}
 }

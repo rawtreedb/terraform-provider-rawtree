@@ -48,18 +48,6 @@ type APIKeyModel struct {
 	CreatedAt     types.String `tfsdk:"created_at"`
 }
 
-// createAPIKeyRequest leaves out unset fields. The typed
-// rawtree.CreateApiKeyRequest sends them as null, and it would also
-// reformat expires_at.
-type createAPIKeyRequest struct {
-	Name          string   `json:"name"`
-	Permission    *string  `json:"permission,omitempty"`
-	DatabaseRoles []string `json:"database_roles,omitempty"`
-	ExpiresAt     *string  `json:"expires_at,omitempty"`
-	PrincipalType *string  `json:"principal_type,omitempty"`
-	PrincipalID   *string  `json:"principal_id,omitempty"`
-}
-
 func (r *APIKeyResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_api_key"
 }
@@ -162,25 +150,45 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	body := createAPIKeyRequest{
-		Name:          plan.Name.ValueString(),
-		Permission:    plan.Permission.ValueStringPointer(),
-		ExpiresAt:     plan.ExpiresAt.ValueStringPointer(),
-		PrincipalType: knownPointer(plan.PrincipalType),
-		PrincipalID:   knownPointer(plan.PrincipalID),
+	// Unset fields are left out of the body.
+	body := rawtree.CreateApiKeyRequest{Name: plan.Name.ValueString()}
+	if p := knownPointer(plan.Permission); p != nil {
+		body.Permission.Set(rawtree.PermissionLevel(*p))
+	}
+	if p := knownPointer(plan.PrincipalType); p != nil {
+		body.PrincipalType.Set(rawtree.PrincipalType(*p))
+	}
+	if p := knownPointer(plan.PrincipalID); p != nil {
+		id, err := uuid.Parse(*p)
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("principal_id"), "Invalid principal_id", err.Error())
+			return
+		}
+		body.PrincipalId.Set(id)
+	}
+	if p := knownPointer(plan.ExpiresAt); p != nil {
+		// The API takes RFC 3339. time.Time keeps the configured offset when it encodes the instant.
+		at, err := time.Parse(time.RFC3339, *p)
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("expires_at"), "Invalid expires_at", err.Error())
+			return
+		}
+		body.ExpiresAt.Set(at)
 	}
 	if !plan.DatabaseRoles.IsNull() {
-		resp.Diagnostics.Append(plan.DatabaseRoles.ElementsAs(ctx, &body.DatabaseRoles, false)...)
+		var roles []string
+		resp.Diagnostics.Append(plan.DatabaseRoles.ElementsAs(ctx, &roles, false)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
+		body.DatabaseRoles.Set(roles)
 	}
 	params := &rawtree.ApiKeysCreateParams{Database: knownPointer(plan.Database)}
 	if params.Database == nil && r.client.Database != "" {
 		params.Database = &r.client.Database
 	}
 
-	cr, err := r.client.SDK.ApiKeysCreateWithBodyWithResponse(ctx, params, "application/json", client.JSONBody(body))
+	cr, err := r.client.SDK.ApiKeysCreateWithResponse(ctx, params, body)
 	if err == nil {
 		err = client.Check("create API key", cr.StatusCode(), cr.Body, cr.JSON200 != nil)
 	}
@@ -286,22 +294,23 @@ func applyKey(ctx context.Context, m *APIKeyModel, k rawtree.ApiKeyItem) {
 	m.ID = types.StringValue(k.Id)
 	m.Name = types.StringValue(k.Name)
 	m.Database = types.StringValue(k.Database.Name)
-	m.Permission = types.StringPointerValue((*string)(k.Permission))
-	m.PrincipalType = types.StringPointerValue((*string)(k.PrincipalType))
+	m.Permission = types.StringPointerValue((*string)(client.Value(k.Permission)))
+	m.PrincipalType = types.StringPointerValue((*string)(client.Value(k.PrincipalType)))
 	m.PrincipalID = types.StringNull()
-	if k.PrincipalId != nil {
-		m.PrincipalID = types.StringValue(k.PrincipalId.String())
+	if id := client.Value(k.PrincipalId); id != nil {
+		m.PrincipalID = types.StringValue(id.String())
 	}
-	if k.DatabaseRoles == nil || len(*k.DatabaseRoles) == 0 {
+	if roles := k.DatabaseRoles.GetOrEmpty(); len(roles) == 0 {
 		m.DatabaseRoles = types.SetNull(types.StringType)
 	} else {
-		m.DatabaseRoles, _ = types.SetValueFrom(ctx, types.StringType, *k.DatabaseRoles)
+		m.DatabaseRoles, _ = types.SetValueFrom(ctx, types.StringType, roles)
 	}
 	// The API returns UTC; keep the configured form while it is the same instant.
-	if !sameInstant(m.ExpiresAt, k.ExpiresAt) {
+	expires := client.Value(k.ExpiresAt)
+	if !sameInstant(m.ExpiresAt, expires) {
 		m.ExpiresAt = types.StringNull()
-		if k.ExpiresAt != nil {
-			m.ExpiresAt = types.StringValue(k.ExpiresAt.Format(time.RFC3339Nano))
+		if expires != nil {
+			m.ExpiresAt = types.StringValue(expires.Format(time.RFC3339Nano))
 		}
 	}
 }
