@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
 )
@@ -162,16 +163,6 @@ func (c *RawtreeClient) TableURL(database, table string, extra url.Values) strin
 	return u
 }
 
-// Data calls a data-plane endpoint (databases, tables, API keys, workflows).
-// It uses the API key when one is configured. Otherwise it uses the access
-// token and routes the call to the provider's organization and cluster.
-func (c *RawtreeClient) Data(ctx context.Context, method, path string, query url.Values, body, out any) error {
-	if c.APIKey != "" {
-		return c.do(ctx, c.SDK.ClientWithResponses, nil, method, path, query, body, out)
-	}
-	return c.InCluster(ctx, c.Cluster, method, path, query, body, out)
-}
-
 // User returns the SDK client for organization-level operations on the global
 // API (service accounts, federation issuers, regions).
 func (c *RawtreeClient) User() (*rawtree.Client, error) {
@@ -227,64 +218,6 @@ func setHeaders(headers map[string]string) rawtree.RequestEditorFn {
 	}
 }
 
-// Global calls an organization-level endpoint on the global API with the
-// access token (organizations, regions, service accounts, federation issuers).
-func (c *RawtreeClient) Global(ctx context.Context, method, path string, query url.Values, body, out any) error {
-	if err := c.requireAccessToken(); err != nil {
-		return err
-	}
-	return c.do(ctx, c.UserSDK.ClientWithResponses, nil, method, path, query, body, out)
-}
-
-// InCluster calls a cluster-scoped endpoint with the access token. It selects
-// the organization and cluster by ID and routes the call to the deployment
-// that hosts the cluster. The cluster can be a name or an ID.
-func (c *RawtreeClient) InCluster(ctx context.Context, cluster, method, path string, query url.Values, body, out any) error {
-	if err := c.requireAccessToken(); err != nil {
-		return err
-	}
-	if c.Organization == "" || cluster == "" {
-		return errors.New("this operation needs an organization and a cluster: set the provider 'organization' and 'cluster' attributes (or RAWTREE_ORG and RAWTREE_CLUSTER)")
-	}
-	orgID, err := c.OrganizationID(ctx)
-	if err != nil {
-		return err
-	}
-	route, err := c.UserSDK.FindCluster(ctx, orgID, cluster)
-	if err != nil {
-		return err
-	}
-	headers := map[string]string{"X-RawTree-Organization-Id": orgID, "X-RawTree-Cluster-Id": route.ID}
-	return c.regional(ctx, route.Deployment, headers, method, path, query, body, out)
-}
-
-// Deployed calls an organization-scoped endpoint on a regional deployment
-// with the access token. A nil deployment is the default deployment.
-func (c *RawtreeClient) Deployed(ctx context.Context, dep *Deployment, method, path string, query url.Values, body, out any) error {
-	if err := c.requireAccessToken(); err != nil {
-		return err
-	}
-	orgID, err := c.OrganizationID(ctx)
-	if err != nil {
-		return err
-	}
-	var d Deployment
-	if dep != nil {
-		d = *dep
-	}
-	return c.regional(ctx, d, map[string]string{"X-RawTree-Organization-Id": orgID}, method, path, query, body, out)
-}
-
-// regional sends a request to one deployment. The organization and cluster
-// name query parameters are deprecated in the API, so the headers select them.
-func (c *RawtreeClient) regional(ctx context.Context, d Deployment, headers map[string]string, method, path string, query url.Values, body, out any) error {
-	rc, err := c.UserSDK.Regional(d)
-	if err != nil {
-		return err
-	}
-	return c.do(ctx, rc, headers, method, path, query, body, out)
-}
-
 // OrganizationID resolves the provider organization name to its ID.
 // ponytail: cached for the provider run, the ID of an organization does not change.
 func (c *RawtreeClient) OrganizationID(ctx context.Context) (string, error) {
@@ -313,13 +246,13 @@ func (c *RawtreeClient) OrganizationID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// Region is an organization region from GET /v1/regions.
+// Region is an organization region.
 type Region struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	CloudRegion  string  `json:"cloud_region"`
-	DeploymentID *string `json:"deployment_id"`
-	Enabled      bool    `json:"enabled"`
+	ID           string
+	Name         string
+	CloudRegion  string
+	DeploymentID *string
+	Enabled      bool
 }
 
 // Deployment returns the routing target of the region, or nil.
@@ -336,13 +269,27 @@ func (c *RawtreeClient) Regions(ctx context.Context) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Regions []Region `json:"regions"`
-	}
-	if err := c.Global(ctx, http.MethodGet, "/v1/regions", url.Values{"organization_id": {orgID}}, nil, &resp); err != nil {
+	sdk, err := c.User()
+	if err != nil {
 		return nil, err
 	}
-	return resp.Regions, nil
+	id, err := uuid.Parse(orgID)
+	if err != nil {
+		return nil, err
+	}
+	lr, err := sdk.RegionsListWithResponse(ctx, &rawtree.RegionsListParams{OrganizationId: &id})
+	if err != nil {
+		return nil, err
+	}
+	list, err := Result("list regions", lr.StatusCode(), lr.Body, lr.JSON200)
+	if err != nil {
+		return nil, err
+	}
+	regions := make([]Region, 0, len(list.Regions))
+	for _, r := range list.Regions {
+		regions = append(regions, Region{ID: r.Id, Name: r.Name, CloudRegion: r.CloudRegion, DeploymentID: Value(r.DeploymentId), Enabled: r.Enabled})
+	}
+	return regions, nil
 }
 
 // ClusterDeployment finds the deployment that hosts a cluster (name or ID) of
@@ -380,59 +327,6 @@ var cloudRegion = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+-[1-9][0-9]*$`)
 // validRouting matches the rtree CLI check on deployment IDs and regions.
 func validRouting(deployment, region string) bool {
 	return hexID.MatchString(deployment) && len(region) <= 63 && cloudRegion.MatchString(region)
-}
-
-// do sends an untyped request through a client of the SDK, which adds the
-// credential, the routing headers and the timeout.
-func (c *RawtreeClient) do(ctx context.Context, cw *rawtree.ClientWithResponses, headers map[string]string, method, path string, query url.Values, body, out any) error {
-	sdk := cw.ClientInterface.(*rawtree.BaseClient)
-	u := strings.TrimRight(sdk.Server, "/") + path
-	if len(query) > 0 {
-		u += "?" + query.Encode()
-	}
-	var reader io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, reader)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	for _, edit := range sdk.RequestEditors {
-		if err := edit(ctx, req); err != nil {
-			return err
-		}
-	}
-	resp, err := sdk.Client.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, path, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
-	if err := rawtree.CheckResponse(resp.StatusCode, data); err != nil {
-		return fmt.Errorf("%s %s: %w", method, path, err)
-	}
-	if out == nil || len(bytes.TrimSpace(data)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("%s %s: decode response: %w", method, path, err)
-	}
-	return nil
 }
 
 // JSONBody encodes a request body that a resource builds itself.

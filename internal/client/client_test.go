@@ -70,7 +70,14 @@ func TestRouting(t *testing.T) {
 	defer srv.Close()
 
 	c := New("", "jwt", srv.URL, "acme", "prod", "", "")
-	err := c.InCluster(context.Background(), "prod", http.MethodGet, "/v1/connectors/x", nil, nil, nil)
+	sdk, route, err := c.ClusterClient(context.Background(), "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gr, err := sdk.ConnectorsGetWithResponse(context.Background(), "x", nil, route)
+	if err == nil {
+		_, err = Result("read connector", gr.StatusCode(), gr.Body, gr.JSON200)
+	}
 	if !IsNotFound(err) {
 		t.Fatalf("want 404 APIError, got %v", err)
 	}
@@ -88,36 +95,9 @@ func TestRouting(t *testing.T) {
 	}
 }
 
-func TestDataPrefersAPIKey(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer rt_key" || r.Header.Get("X-RawTree-Organization-Id") != "" ||
-			r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
-			t.Errorf("api key call must be unrouted: %s %v", r.URL.RawQuery, r.Header)
-		}
-		if r.URL.Path == "/v1/databases/missing" {
-			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"not_found","message":"Database not found.","hint":""}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"databases":[{"name":"default"}]}`))
-	}))
-	defer srv.Close()
-	c := New("rt_key", "jwt", srv.URL, "acme", "prod", "", "")
-	var out struct {
-		Databases []struct{ Name string } `json:"databases"`
-	}
-	if err := c.Data(context.Background(), http.MethodGet, "/v1/databases", nil, nil, &out); err != nil || out.Databases[0].Name != "default" {
-		t.Fatalf("%v %+v", err, out)
-	}
-	err := c.Data(context.Background(), http.MethodGet, "/v1/databases/missing", nil, nil, nil)
-	if !IsNotFound(err) || !IsAPIError(err, http.StatusNotFound, "Database not found.") {
-		t.Errorf("want 404 APIError, got %v", err)
-	}
-}
-
 func TestControlPlaneNeedsAccessToken(t *testing.T) {
 	c := New("rt_key", "", "https://api.rawtree.com", "acme", "prod", "", "")
-	if err := c.Global(context.Background(), http.MethodGet, "/v1/organizations", nil, nil, nil); err == nil {
+	if _, err := c.User(); err == nil {
 		t.Fatal("want access token error")
 	}
 }
