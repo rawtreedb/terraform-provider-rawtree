@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
@@ -21,6 +22,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/oapi-codegen/nullable"
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -57,32 +61,6 @@ type FederationRuleModel struct {
 	Enabled          types.Bool   `tfsdk:"enabled"`
 	CreatedAt        types.String `tfsdk:"created_at"`
 	UpdatedAt        types.String `tfsdk:"updated_at"`
-}
-
-// ruleConfiguration is the create and replace body (RuleConfiguration).
-// PUT replaces the whole configuration, so description is sent as null when unset.
-type ruleConfiguration struct {
-	Name             string            `json:"name"`
-	Description      *string           `json:"description"`
-	IssuerID         string            `json:"issuer_id"`
-	AllowedAudiences []string          `json:"allowed_audiences"`
-	ClaimConditions  map[string]string `json:"claim_conditions"`
-	PrincipalType    string            `json:"principal_type"`
-	PrincipalID      string            `json:"principal_id"`
-	Permission       *string           `json:"permission,omitempty"`
-	DatabaseRoles    []string          `json:"database_roles,omitempty"`
-	Database         string            `json:"database"`
-	Enabled          bool              `json:"enabled"`
-}
-
-// rule is the API representation (WorkloadFederationRule).
-type rule struct {
-	ruleConfiguration
-	ID             string `json:"id"`
-	OrganizationID string `json:"organization_id"`
-	ClusterID      string `json:"cluster_id"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
 }
 
 func NewResource() resource.Resource {
@@ -244,10 +222,6 @@ func (r *FederationRuleResource) ModifyPlan(ctx context.Context, req resource.Mo
 	}
 }
 
-func rulePath(id string) string {
-	return "/v1/federation-rules/" + url.PathEscape(id)
-}
-
 func (r *FederationRuleResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan FederationRuleModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -263,12 +237,19 @@ func (r *FederationRuleResource) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var out rule
-	if err := r.client.InCluster(ctx, cluster, http.MethodPost, "/v1/federation-rules", nil, body, &out); err != nil {
+	var out *rawtree.WorkloadFederationRule
+	sdk, route, err := r.client.ClusterClient(ctx, cluster)
+	if err == nil {
+		var cr *rawtree.FederationRulesCreateResp
+		if cr, err = sdk.FederationRulesCreateWithResponse(ctx, nil, body, route); err == nil {
+			out, err = client.Result("create federation rule", cr.StatusCode(), cr.Body, cr.JSON200)
+		}
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating federation rule", err.Error())
 		return
 	}
-	state, diags := toModel(ctx, out, cluster)
+	state, diags := toModel(ctx, *out, cluster)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -280,8 +261,20 @@ func (r *FederationRuleResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 	cluster := state.Cluster.ValueString()
-	var out rule
-	if err := r.client.InCluster(ctx, cluster, http.MethodGet, rulePath(state.ID.ValueString()), nil, nil, &out); err != nil {
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading federation rule", fmt.Sprintf("Rule ID %q is not a UUID.", state.ID.ValueString()))
+		return
+	}
+	var out *rawtree.WorkloadFederationRule
+	sdk, route, err := r.client.ClusterClient(ctx, cluster)
+	if err == nil {
+		var gr *rawtree.FederationRulesGetResp
+		if gr, err = sdk.FederationRulesGetWithResponse(ctx, id, nil, route); err == nil {
+			out, err = client.Result("read federation rule", gr.StatusCode(), gr.Body, gr.JSON200)
+		}
+	}
+	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
@@ -289,7 +282,7 @@ func (r *FederationRuleResource) Read(ctx context.Context, req resource.ReadRequ
 		resp.Diagnostics.AddError("Error reading federation rule", err.Error())
 		return
 	}
-	newState, diags := toModel(ctx, out, cluster)
+	newState, diags := toModel(ctx, *out, cluster)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
@@ -307,12 +300,23 @@ func (r *FederationRuleResource) Update(ctx context.Context, req resource.Update
 		return
 	}
 	cluster := state.Cluster.ValueString()
-	var out rule
-	if err := r.client.InCluster(ctx, cluster, http.MethodPut, rulePath(state.ID.ValueString()), nil, body, &out); err != nil {
+	var out *rawtree.WorkloadFederationRule
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err == nil {
+		var sdk *rawtree.ClientWithResponses
+		var route rawtree.RequestEditorFn
+		if sdk, route, err = r.client.ClusterClient(ctx, cluster); err == nil {
+			var ur *rawtree.FederationRulesReplaceResp
+			if ur, err = sdk.FederationRulesReplaceWithResponse(ctx, id, nil, body, route); err == nil {
+				out, err = client.Result("update federation rule", ur.StatusCode(), ur.Body, ur.JSON200)
+			}
+		}
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error updating federation rule", err.Error())
 		return
 	}
-	newState, diags := toModel(ctx, out, cluster)
+	newState, diags := toModel(ctx, *out, cluster)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
@@ -323,7 +327,17 @@ func (r *FederationRuleResource) Delete(ctx context.Context, req resource.Delete
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.InCluster(ctx, state.Cluster.ValueString(), http.MethodDelete, rulePath(state.ID.ValueString()), nil, nil, nil)
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err != nil {
+		// An ID that is not a UUID cannot exist in the API.
+		return
+	}
+	sdk, route, err := r.client.ClusterClient(ctx, state.Cluster.ValueString())
+	if err == nil {
+		var dr *http.Response
+		dr, err = sdk.FederationRulesDelete(ctx, id, nil, route)
+		err = client.Discard("delete federation rule", dr, err)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting federation rule", err.Error())
 	}
@@ -340,43 +354,56 @@ func (r *FederationRuleResource) ImportState(ctx context.Context, req resource.I
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
-func toConfiguration(ctx context.Context, m FederationRuleModel) (ruleConfiguration, diag.Diagnostics) {
+// toConfiguration builds the create and replace body. PUT replaces the whole
+// configuration, so description is sent as null when unset.
+func toConfiguration(ctx context.Context, m FederationRuleModel) (rawtree.RuleConfiguration, diag.Diagnostics) {
 	var diags diag.Diagnostics
-	cfg := ruleConfiguration{
+	cfg := rawtree.RuleConfiguration{
 		Name:          m.Name.ValueString(),
-		Description:   m.Description.ValueStringPointer(),
-		IssuerID:      m.IssuerID.ValueString(),
-		PrincipalType: m.PrincipalType.ValueString(),
-		PrincipalID:   m.PrincipalID.ValueString(),
-		Permission:    m.Permission.ValueStringPointer(),
+		Description:   client.Null(m.Description.ValueStringPointer()),
+		PrincipalType: rawtree.PrincipalType(m.PrincipalType.ValueString()),
 		Database:      m.Database.ValueString(),
 		Enabled:       m.Enabled.ValueBool(),
+	}
+	var err error
+	if cfg.IssuerId, err = uuid.Parse(m.IssuerID.ValueString()); err != nil {
+		diags.AddAttributeError(path.Root("issuer_id"), "Invalid issuer ID", "issuer_id must be a UUID.")
+	}
+	if cfg.PrincipalId, err = uuid.Parse(m.PrincipalID.ValueString()); err != nil {
+		diags.AddAttributeError(path.Root("principal_id"), "Invalid principal ID", "principal_id must be a UUID.")
+	}
+	if p := m.Permission.ValueStringPointer(); p != nil {
+		cfg.Permission = client.Null(p)
 	}
 	diags.Append(m.AllowedAudiences.ElementsAs(ctx, &cfg.AllowedAudiences, false)...)
 	diags.Append(m.ClaimConditions.ElementsAs(ctx, &cfg.ClaimConditions, false)...)
 	if !m.DatabaseRoles.IsNull() {
-		diags.Append(m.DatabaseRoles.ElementsAs(ctx, &cfg.DatabaseRoles, false)...)
+		var roles []string
+		diags.Append(m.DatabaseRoles.ElementsAs(ctx, &roles, false)...)
+		if len(roles) > 0 {
+			cfg.DatabaseRoles = nullable.NewNullableWithValue(roles)
+		}
 	}
 	return cfg, diags
 }
 
-func toModel(ctx context.Context, out rule, cluster string) (FederationRuleModel, diag.Diagnostics) {
+func toModel(ctx context.Context, out rawtree.WorkloadFederationRule, cluster string) (FederationRuleModel, diag.Diagnostics) {
 	var diags, d diag.Diagnostics
 	m := FederationRuleModel{
-		ID:             types.StringValue(out.ID),
+		ID:             types.StringValue(out.Id.String()),
 		Cluster:        types.StringValue(cluster),
-		OrganizationID: types.StringValue(out.OrganizationID),
-		ClusterID:      types.StringValue(out.ClusterID),
+		OrganizationID: types.StringValue(out.OrganizationId.String()),
+		ClusterID:      types.StringValue(out.ClusterId.String()),
 		Name:           types.StringValue(out.Name),
-		Description:    types.StringPointerValue(out.Description),
-		IssuerID:       types.StringValue(out.IssuerID),
-		PrincipalType:  types.StringValue(out.PrincipalType),
-		PrincipalID:    types.StringValue(out.PrincipalID),
-		Permission:     types.StringPointerValue(out.Permission),
+		Description:    types.StringPointerValue(client.Value(out.Description)),
+		IssuerID:       types.StringValue(out.IssuerId.String()),
+		PrincipalType:  types.StringValue(string(out.PrincipalType)),
+		PrincipalID:    types.StringValue(out.PrincipalId.String()),
+		Permission:     types.StringPointerValue(client.Value(out.Permission)),
 		Database:       types.StringValue(out.Database),
 		Enabled:        types.BoolValue(out.Enabled),
-		CreatedAt:      types.StringValue(out.CreatedAt),
-		UpdatedAt:      types.StringValue(out.UpdatedAt),
+		CreatedAt:      types.StringValue(out.CreatedAt.Format(time.RFC3339Nano)),
+		UpdatedAt:      types.StringValue(out.UpdatedAt.Format(time.RFC3339Nano)),
 		DatabaseRoles:  types.SetNull(types.StringType),
 	}
 	m.AllowedAudiences, d = types.SetValueFrom(ctx, types.StringType, out.AllowedAudiences)
@@ -384,8 +411,8 @@ func toModel(ctx context.Context, out rule, cluster string) (FederationRuleModel
 	m.ClaimConditions, d = types.MapValueFrom(ctx, types.StringType, out.ClaimConditions)
 	diags.Append(d...)
 	// The API returns null or [] when permission is used instead.
-	if len(out.DatabaseRoles) > 0 {
-		m.DatabaseRoles, d = types.SetValueFrom(ctx, types.StringType, out.DatabaseRoles)
+	if roles := out.DatabaseRoles.GetOrEmpty(); len(roles) > 0 {
+		m.DatabaseRoles, d = types.SetValueFrom(ctx, types.StringType, roles)
 		diags.Append(d...)
 	}
 	return m, diags

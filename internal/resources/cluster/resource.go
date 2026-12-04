@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -25,6 +25,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/oapi-codegen/nullable"
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -73,69 +76,6 @@ type S3StorageModel struct {
 	BackupsBucket types.String `tfsdk:"backups_bucket"`
 	BackupsPath   types.String `tfsdk:"backups_path"`
 	RoleARN       types.String `tfsdk:"role_arn"`
-}
-
-// clusterItem is the API representation (ClusterItem in the OpenAPI spec).
-type clusterItem struct {
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	DeploymentID   *string `json:"deployment_id"`
-	CloudRegion    *string `json:"cloud_region"`
-	RegionID       *string `json:"region_id"`
-	CreatedAt      string  `json:"created_at"`
-	RawtreeVersion *string `json:"rawtree_version"`
-	Status         struct {
-		Phase   string  `json:"phase"`
-		Ready   bool    `json:"ready"`
-		Message *string `json:"message"`
-	} `json:"status"`
-	Resources *struct {
-		Replicas    int64         `json:"replicas"`
-		MinimumSize *resourceSize `json:"minimum_size"`
-		MaximumSize *resourceSize `json:"maximum_size"`
-	} `json:"resources"`
-	S3Storage *struct {
-		Data    s3Destination `json:"data"`
-		Backups s3Destination `json:"backups"`
-	} `json:"s3_storage"`
-	S3StorageAccess *struct {
-		ExternalID  string `json:"external_id"`
-		ResourceTag string `json:"resource_tag"`
-	} `json:"s3_storage_access"`
-	IdleTimeoutMinutes int64 `json:"idle_timeout_minutes"`
-}
-
-type resourceSize struct {
-	CPUCores    float64 `json:"cpu_cores"`
-	MemoryBytes int64   `json:"memory_bytes"`
-}
-
-type s3Destination struct {
-	Bucket string `json:"bucket"`
-	Path   string `json:"path"`
-}
-
-type clusterSize struct {
-	CPUCores  int64 `json:"cpu_cores"`
-	MemoryGiB int64 `json:"memory_gib"`
-}
-
-type createRequest struct {
-	Name               string      `json:"name"`
-	RegionID           string      `json:"region_id"`
-	Replicas           int64       `json:"replicas"`
-	Size               clusterSize `json:"size"`
-	IdleTimeoutMinutes *int64      `json:"idle_timeout_minutes,omitempty"`
-	Autoscaling        struct {
-		MinSize clusterSize `json:"min_size"`
-		MaxSize clusterSize `json:"max_size"`
-	} `json:"autoscaling"`
-	S3Storage *struct {
-		Data    s3Destination `json:"data"`
-		Backups s3Destination `json:"backups"`
-		RoleARN string        `json:"role_arn"`
-	} `json:"s3_storage,omitempty"`
-	S3StorageAccess map[string]string `json:"s3_storage_access,omitempty"`
 }
 
 func NewResource() resource.Resource {
@@ -344,53 +284,64 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 	if plan.MaxSize.IsUnknown() || plan.MaxSize.IsNull() {
 		plan.MaxSize = plan.MinSize
 	}
-	body := createRequest{
-		Name:     plan.Name.ValueString(),
-		RegionID: region.ID,
-		Replicas: plan.Replicas.ValueInt64(),
-		Size:     parseSize(plan.MinSize.ValueString()),
+	regionID, err := uuid.Parse(region.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Error creating cluster", fmt.Sprintf("region ID %q is not a UUID", region.ID))
+		return
 	}
-	body.Autoscaling.MinSize = body.Size
-	body.Autoscaling.MaxSize = parseSize(plan.MaxSize.ValueString())
+	size := parseSize(plan.MinSize.ValueString())
+	body := rawtree.CreateClusterRequest{
+		Name:     plan.Name.ValueString(),
+		RegionId: regionID,
+		Replicas: int32(plan.Replicas.ValueInt64()),
+		Size:     size,
+		Autoscaling: nullable.NewNullableWithValue(rawtree.CreateClusterAutoscaling{
+			MinSize: size,
+			MaxSize: parseSize(plan.MaxSize.ValueString()),
+		}),
+	}
 	if !plan.IdleTimeoutMinutes.IsUnknown() && !plan.IdleTimeoutMinutes.IsNull() {
-		v := plan.IdleTimeoutMinutes.ValueInt64()
-		body.IdleTimeoutMinutes = &v
+		body.IdleTimeoutMinutes = nullable.NewNullableWithValue(plan.IdleTimeoutMinutes.ValueInt64())
 	}
 	if s := plan.S3Storage; s != nil {
-		body.S3Storage = &struct {
-			Data    s3Destination `json:"data"`
-			Backups s3Destination `json:"backups"`
-			RoleARN string        `json:"role_arn"`
-		}{
-			Data:    s3Destination{Bucket: s.DataBucket.ValueString(), Path: s.DataPath.ValueString()},
-			Backups: s3Destination{Bucket: s.BackupsBucket.ValueString(), Path: s.BackupsPath.ValueString()},
-			RoleARN: s.RoleARN.ValueString(),
-		}
+		dataPath, backupsPath := s.DataPath.ValueString(), s.BackupsPath.ValueString()
+		body.S3Storage = nullable.NewNullableWithValue(rawtree.S3StorageInput{
+			Data:    rawtree.S3StorageDestinationInput{Bucket: s.DataBucket.ValueString(), Path: &dataPath},
+			Backups: rawtree.S3StorageDestinationInput{Bucket: s.BackupsBucket.ValueString(), Path: &backupsPath},
+			RoleArn: s.RoleARN.ValueString(),
+		})
 	}
-	access := map[string]string{}
+	var access rawtree.S3StorageAccessInput
 	if v := plan.ExternalID; !v.IsUnknown() && !v.IsNull() {
-		access["external_id"] = v.ValueString()
+		access.ExternalId = nullable.NewNullableWithValue(v.ValueString())
 	}
 	if v := plan.ResourceTag; !v.IsUnknown() && !v.IsNull() {
-		access["resource_tag"] = v.ValueString()
+		access.ResourceTag = nullable.NewNullableWithValue(v.ValueString())
 	}
-	if len(access) > 0 {
-		body.S3StorageAccess = access
+	if access.ExternalId != nil || access.ResourceTag != nil {
+		body.S3StorageAccess = nullable.NewNullableWithValue(access)
 	}
 
-	var created clusterItem
-	if err := r.client.Deployed(ctx, dep, http.MethodPost, "/v1/clusters", nil, body, &created); err != nil {
+	var created *rawtree.ClusterItem
+	sdk, route, err := r.client.DeploymentClient(ctx, dep)
+	if err == nil {
+		var cr *rawtree.ClustersCreateResp
+		if cr, err = sdk.ClustersCreateWithResponse(ctx, nil, body, route); err == nil {
+			created, err = client.Result("create cluster", cr.StatusCode(), cr.Body, cr.JSON200)
+		}
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating cluster", err.Error())
 		return
 	}
-	applyItem(&plan, &created)
+	applyItem(&plan, created)
 	// Save the ID before waiting, so a failed wait leaves a tainted resource instead of an orphan.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	ready, err := r.waitReady(ctx, routeOf(&created, dep), created.ID)
+	ready, err := r.waitReady(ctx, routeOf(created, dep), created.Id)
 	if err != nil {
 		// The cluster is tainted and has no data: let the replacement delete it.
 		plan.DeletionProtection = types.BoolValue(false)
@@ -431,11 +382,7 @@ func (r *ClusterResource) Read(ctx context.Context, req resource.ReadRequest, re
 	applyItem(&state, item)
 	importItem(&state, item)
 	if state.RegionID.IsNull() {
-		if item.RegionID != nil && *item.RegionID != "" {
-			state.RegionID = types.StringValue(*item.RegionID)
-		} else {
-			state.RegionID = r.regionOf(ctx, routeOf(item, dep))
-		}
+		state.RegionID = r.regionOf(ctx, routeOf(item, dep))
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
@@ -448,23 +395,30 @@ func (r *ClusterResource) Update(ctx context.Context, req resource.UpdateRequest
 		return
 	}
 
-	body := map[string]any{}
+	var body rawtree.UpdateClusterRequest
 	if !plan.Name.Equal(state.Name) {
-		body["name"] = plan.Name.ValueString()
+		body.Name = nullable.NewNullableWithValue(plan.Name.ValueString())
 	}
 	if !plan.IdleTimeoutMinutes.IsUnknown() && !plan.IdleTimeoutMinutes.Equal(state.IdleTimeoutMinutes) {
-		body["idle_timeout_minutes"] = plan.IdleTimeoutMinutes.ValueInt64()
+		body.IdleTimeoutMinutes = nullable.NewNullableWithValue(plan.IdleTimeoutMinutes.ValueInt64())
 	}
+	changed := body.Name != nil || body.IdleTimeoutMinutes != nil
 
 	dep, err := r.deployment(ctx, &state)
 	if err != nil {
 		resp.Diagnostics.AddError("Error updating cluster", err.Error())
 		return
 	}
-	var item *clusterItem
-	if len(body) > 0 {
-		item = &clusterItem{}
-		err = r.client.Deployed(ctx, dep, http.MethodPatch, clusterPath(state.ID.ValueString()), nil, body, item)
+	var item *rawtree.ClusterItem
+	if changed {
+		var sdk *rawtree.ClientWithResponses
+		var route rawtree.RequestEditorFn
+		if sdk, route, err = r.client.DeploymentClient(ctx, dep); err == nil {
+			var ur *rawtree.ClustersUpdateResp
+			if ur, err = sdk.ClustersUpdateWithResponse(ctx, state.ID.ValueString(), nil, body, route); err == nil {
+				item, err = client.Result("update cluster", ur.StatusCode(), ur.Body, ur.JSON200)
+			}
+		}
 	} else {
 		item, err = r.get(ctx, dep, state.ID.ValueString())
 	}
@@ -475,7 +429,7 @@ func (r *ClusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	// Drop the cached route of the old name, so resources that select the cluster by name resolve it again.
 	r.client.ForgetCluster(state.ID.ValueString(), state.Name.ValueString())
 	applyItem(&plan, item)
-	if len(body) > 0 {
+	if changed {
 		// The PATCH response has no status snapshot: keep the last values that were read.
 		plan.Status, plan.RawtreeVersion = state.Status, state.RawtreeVersion
 	}
@@ -502,7 +456,12 @@ func (r *ClusterResource) Delete(ctx context.Context, req resource.DeleteRequest
 		return
 	}
 	// The API removes the cluster from listings at once and cleans up infrastructure asynchronously.
-	err = r.client.Deployed(ctx, dep, http.MethodDelete, clusterPath(state.ID.ValueString()), nil, nil, nil)
+	sdk, route, err := r.client.DeploymentClient(ctx, dep)
+	if err == nil {
+		var dr *http.Response
+		dr, err = sdk.ClustersDelete(ctx, state.ID.ValueString(), nil, route)
+		err = client.Discard("delete cluster", dr, err)
+	}
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting cluster", err.Error())
 		return
@@ -525,10 +484,6 @@ func (r *ClusterResource) ImportState(ctx context.Context, req resource.ImportSt
 	var state ClusterModel
 	applyItem(&state, item)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
-}
-
-func clusterPath(id string) string {
-	return "/v1/clusters/" + url.PathEscape(id)
 }
 
 // region finds a region of the provider organization by ID, name or cloud region.
@@ -582,16 +537,20 @@ func (r *ClusterResource) deployment(ctx context.Context, state *ClusterModel) (
 	return r.client.ClusterDeployment(ctx, state.ID.ValueString())
 }
 
-func (r *ClusterResource) get(ctx context.Context, dep *client.Deployment, id string) (*clusterItem, error) {
-	var item clusterItem
-	if err := r.client.Deployed(ctx, dep, http.MethodGet, clusterPath(id), nil, nil, &item); err != nil {
+func (r *ClusterResource) get(ctx context.Context, dep *client.Deployment, id string) (*rawtree.ClusterItem, error) {
+	sdk, route, err := r.client.DeploymentClient(ctx, dep)
+	if err != nil {
 		return nil, err
 	}
-	return &item, nil
+	gr, err := sdk.ClustersGetWithResponse(ctx, id, nil, route)
+	if err != nil {
+		return nil, err
+	}
+	return client.Result("read cluster", gr.StatusCode(), gr.Body, gr.JSON200)
 }
 
 // waitReady polls the cluster until it is ready, fails or createTimeout passes.
-func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment, id string) (*clusterItem, error) {
+func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment, id string) (*rawtree.ClusterItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
 	for {
@@ -605,13 +564,13 @@ func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment,
 		case item.Status.Ready:
 			return item, nil
 		case item.Status.Phase == "error":
-			msg := item.Status.Phase
-			if item.Status.Message != nil {
-				msg += ": " + *item.Status.Message
+			msg := string(item.Status.Phase)
+			if m := client.Value(item.Status.Message); m != nil {
+				msg += ": " + *m
 			}
 			return nil, fmt.Errorf("cluster %s failed to provision (%s)", id, msg)
 		default:
-			phase = item.Status.Phase
+			phase = string(item.Status.Phase)
 		}
 		select {
 		case <-ctx.Done():
@@ -635,31 +594,31 @@ func statusPending(err error) bool {
 }
 
 // routeOf prefers the deployment the API reports for the cluster.
-func routeOf(item *clusterItem, fallback *client.Deployment) *client.Deployment {
-	if item.DeploymentID != nil && item.CloudRegion != nil && *item.DeploymentID != "" && *item.CloudRegion != "" {
-		return &client.Deployment{ID: *item.DeploymentID, Region: *item.CloudRegion}
+func routeOf(item *rawtree.ClusterItem, fallback *client.Deployment) *client.Deployment {
+	if id, region := item.DeploymentId.GetOrEmpty(), item.CloudRegion.GetOrEmpty(); id != "" && region != "" {
+		return &client.Deployment{ID: id, Region: region}
 	}
 	return fallback
 }
 
 // applyItem copies the fields the API reports back into the model.
-func applyItem(m *ClusterModel, item *clusterItem) {
-	m.ID = types.StringValue(item.ID)
+func applyItem(m *ClusterModel, item *rawtree.ClusterItem) {
+	m.ID = types.StringValue(item.Id)
 	m.Name = keepNormalized(m.Name, item.Name, func(s string) string { return strings.ToLower(strings.TrimSpace(s)) })
 	m.IdleTimeoutMinutes = types.Int64Value(item.IdleTimeoutMinutes)
-	m.Status = types.StringValue(item.Status.Phase)
-	m.DeploymentID = types.StringPointerValue(item.DeploymentID)
-	m.CloudRegion = types.StringPointerValue(item.CloudRegion)
-	m.RawtreeVersion = types.StringPointerValue(item.RawtreeVersion)
+	m.Status = types.StringValue(string(item.Status.Phase))
+	m.DeploymentID = types.StringPointerValue(client.Value(item.DeploymentId))
+	m.CloudRegion = types.StringPointerValue(client.Value(item.CloudRegion))
+	m.RawtreeVersion = types.StringPointerValue(client.Value(item.RawtreeVersion))
 	m.CreatedAt = types.StringValue(item.CreatedAt)
-	if a := item.S3StorageAccess; a != nil {
-		m.ExternalID = types.StringValue(a.ExternalID)
+	if a := client.Value(item.S3StorageAccess); a != nil {
+		m.ExternalID = types.StringValue(a.ExternalId)
 		m.ResourceTag = types.StringValue(a.ResourceTag)
 	} else {
 		m.ExternalID = nullIfUnknown(m.ExternalID)
 		m.ResourceTag = nullIfUnknown(m.ResourceTag)
 	}
-	if s := item.S3Storage; s != nil {
+	if s := client.Value(item.S3Storage); s != nil {
 		// The API lowercases buckets and trims slashes from paths: a kept spelling prevents a replacement.
 		prev := m.S3Storage
 		if prev == nil {
@@ -682,19 +641,19 @@ func applyItem(m *ClusterModel, item *clusterItem) {
 
 // importItem fills replicas and sizes only when state has none. Resources
 // reported by a stopped or scaling cluster must not force a replacement.
-func importItem(m *ClusterModel, item *clusterItem) {
-	res := item.Resources
+func importItem(m *ClusterModel, item *rawtree.ClusterItem) {
+	res := client.Value(item.Resources)
 	if res == nil {
 		return
 	}
 	if m.Replicas.IsNull() {
-		m.Replicas = types.Int64Value(res.Replicas)
+		m.Replicas = types.Int64Value(int64(res.Replicas))
 	}
-	if m.MinSize.IsNull() && res.MinimumSize != nil {
-		m.MinSize = types.StringValue(formatSize(*res.MinimumSize))
+	if size := client.Value(res.MinimumSize); m.MinSize.IsNull() && size != nil {
+		m.MinSize = types.StringValue(formatSize(*size))
 	}
-	if m.MaxSize.IsNull() && res.MaximumSize != nil {
-		m.MaxSize = types.StringValue(formatSize(*res.MaximumSize))
+	if size := client.Value(res.MaximumSize); m.MaxSize.IsNull() && size != nil {
+		m.MaxSize = types.StringValue(formatSize(*size))
 	}
 }
 
@@ -713,13 +672,13 @@ func nullIfUnknown(v types.String) types.String {
 	return v
 }
 
-func parseSize(s string) clusterSize {
+func parseSize(s string) rawtree.CreateClusterSize {
 	cpu, mem, _ := strings.Cut(s, ":")
-	c, _ := strconv.ParseInt(cpu, 10, 64)
-	m, _ := strconv.ParseInt(mem, 10, 64)
-	return clusterSize{CPUCores: c, MemoryGiB: m}
+	c, _ := strconv.ParseInt(cpu, 10, 32)
+	m, _ := strconv.ParseInt(mem, 10, 32)
+	return rawtree.CreateClusterSize{CpuCores: int32(c), MemoryGib: int32(m)}
 }
 
-func formatSize(s resourceSize) string {
-	return fmt.Sprintf("%d:%d", int64(s.CPUCores), s.MemoryBytes>>30)
+func formatSize(s rawtree.ClusterResourceSize) string {
+	return fmt.Sprintf("%d:%d", int64(s.CpuCores), s.MemoryBytes>>30)
 }

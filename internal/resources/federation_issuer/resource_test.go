@@ -128,6 +128,7 @@ func TestReadRemovesOnNotFound(t *testing.T) {
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
 		}
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"not found"}`))
 	})
 	// Import state: only the ID is set.
 	state := tfsdk.State{Schema: resourceSchema(), Raw: rawObject(map[string]tftypes.Value{"id": str(issuerID)})}

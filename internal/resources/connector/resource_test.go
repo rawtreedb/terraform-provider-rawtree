@@ -74,6 +74,7 @@ func newFakeAPI(t *testing.T, getStatus int) (*[]call, *httptest.Server) {
 		default:
 			t.Errorf("unexpected request %s", c.key)
 			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
 			return
 		}
 		_, _ = fmt.Fprintf(w, apiItem, status, revision)
