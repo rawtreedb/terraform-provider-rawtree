@@ -208,6 +208,7 @@ func TestReadRemovesOnNotFoundAndDelete(t *testing.T) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"message":"not found"}`))
 	})
 	ctx := context.Background()
 	state := tfsdk.State{Schema: resourceSchema(), Raw: rawObject(map[string]tftypes.Value{"id": str(ruleID), "cluster": str("prod")})}
