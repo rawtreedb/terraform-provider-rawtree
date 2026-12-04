@@ -71,7 +71,7 @@ func TestCreate(t *testing.T) {
 				t.Errorf("body[%s] = %v, want %v", k, body[k], v)
 			}
 		}
-		_, _ = w.Write([]byte(`{"id":"sa-1","organization_id":"` + orgID + `","name":"ci-deployer","description":"GitHub Actions","role":"member"}`))
+		_, _ = w.Write([]byte(`{"id":"22222222-2222-2222-2222-222222222221","organization_id":"` + orgID + `","name":"ci-deployer","description":"GitHub Actions","role":"member"}`))
 	})
 	plan := tfsdk.Plan{Schema: resourceSchema(), Raw: rawObject(map[string]tftypes.Value{
 		"id":              tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
@@ -87,7 +87,7 @@ func TestCreate(t *testing.T) {
 	}
 	var got ServiceAccountModel
 	resp.State.Get(context.Background(), &got)
-	if got.ID.ValueString() != "sa-1" || got.OrganizationID.ValueString() != orgID || got.Role.ValueString() != "member" {
+	if got.ID.ValueString() != "22222222-2222-2222-2222-222222222221" || got.OrganizationID.ValueString() != orgID || got.Role.ValueString() != "member" {
 		t.Errorf("unexpected state %+v", got)
 	}
 }
@@ -97,12 +97,12 @@ func TestReadFindsByIDAndRemovesMissing(t *testing.T) {
 		if req.Method != http.MethodGet || req.URL.Path != "/v1/organizations/"+orgID+"/service-accounts" {
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
 		}
-		_, _ = w.Write([]byte(`[{"id":"sa-1","organization_id":"` + orgID + `","name":"ci-deployer","description":null,"role":"admin"}]`))
+		_, _ = w.Write([]byte(`[{"id":"22222222-2222-2222-2222-222222222221","organization_id":"` + orgID + `","name":"ci-deployer","description":null,"role":"admin"}]`))
 	})
 	for _, tc := range []struct {
 		id      string
 		removed bool
-	}{{"sa-1", false}, {"sa-2", true}} {
+	}{{"22222222-2222-2222-2222-222222222221", false}, {"22222222-2222-2222-2222-222222222222", true}} {
 		// Import leaves organization_id null; Read resolves it from the provider.
 		state := tfsdk.State{Schema: resourceSchema(), Raw: rawObject(map[string]tftypes.Value{"id": str(tc.id)})}
 		resp := &resource.ReadResponse{State: state}
@@ -127,14 +127,14 @@ func TestReadFindsByIDAndRemovesMissing(t *testing.T) {
 func TestDelete(t *testing.T) {
 	called := false
 	r := newServer(t, func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodDelete || req.URL.Path != "/v1/organizations/"+orgID+"/service-accounts/sa-1" {
+		if req.Method != http.MethodDelete || req.URL.Path != "/v1/organizations/"+orgID+"/service-accounts/22222222-2222-2222-2222-222222222221" {
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
 		}
 		called = true
 		w.WriteHeader(http.StatusNotFound)
 	})
 	state := tfsdk.State{Schema: resourceSchema(), Raw: rawObject(map[string]tftypes.Value{
-		"id": str("sa-1"), "organization_id": str(orgID), "name": str("ci-deployer"), "role": str("member"),
+		"id": str("22222222-2222-2222-2222-222222222221"), "organization_id": str(orgID), "name": str("ci-deployer"), "role": str("member"),
 	})}
 	resp := &resource.DeleteResponse{State: state}
 	r.Delete(context.Background(), resource.DeleteRequest{State: state}, resp)

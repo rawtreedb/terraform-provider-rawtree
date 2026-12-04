@@ -102,6 +102,40 @@ func Check(op string, status int, body []byte, decoded bool) error {
 	return nil
 }
 
+// Result returns the decoded body of a typed SDK call, or the API error.
+// The SDK decodes a body only for the status code that the OpenAPI spec
+// declares. For a different 2xx status (for example 201 where the spec says
+// 200), Result decodes the body itself.
+func Result[T any](op string, status int, body []byte, decoded *T) (*T, error) {
+	if err := rawtree.CheckResponse(status, body); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if decoded != nil {
+		return decoded, nil
+	}
+	var out T
+	if err := json.Unmarshal(body, &out); err != nil {
+		// The body is not printed: some responses contain secrets.
+		return nil, fmt.Errorf("%s: unexpected response from the RawTree API (status %d)", op, status)
+	}
+	return &out, nil
+}
+
+// Discard returns the error of an SDK call whose response body is not used,
+// such as a delete. It takes the result of the operation without
+// "WithResponse", so a body that the SDK cannot decode does not fail the call.
+func Discard(op string, resp *http.Response, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	if err := rawtree.CheckResponse(resp.StatusCode, body); err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	return nil
+}
+
 // DatabaseOr returns database, else the provider default. An empty result
 // means the API key's own database.
 func (c *RawtreeClient) DatabaseOr(database string) string {
@@ -136,6 +170,61 @@ func (c *RawtreeClient) Data(ctx context.Context, method, path string, query url
 		return c.do(ctx, c.SDK.ClientWithResponses, nil, method, path, query, body, out)
 	}
 	return c.InCluster(ctx, c.Cluster, method, path, query, body, out)
+}
+
+// User returns the SDK client for organization-level operations on the global
+// API (service accounts, federation issuers, regions).
+func (c *RawtreeClient) User() (*rawtree.Client, error) {
+	return c.UserSDK, c.requireAccessToken()
+}
+
+// ClusterClient returns the SDK client of the deployment that hosts a cluster,
+// and the request editor that selects the organization and the cluster by ID.
+// Pass the editor to each operation. The cluster can be a name or an ID.
+func (c *RawtreeClient) ClusterClient(ctx context.Context, cluster string) (*rawtree.ClientWithResponses, rawtree.RequestEditorFn, error) {
+	if err := c.requireAccessToken(); err != nil {
+		return nil, nil, err
+	}
+	if c.Organization == "" || cluster == "" {
+		return nil, nil, errors.New("this operation needs an organization and a cluster: set the provider 'organization' and 'cluster' attributes (or RAWTREE_ORG and RAWTREE_CLUSTER)")
+	}
+	orgID, err := c.OrganizationID(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	route, err := c.UserSDK.FindCluster(ctx, orgID, cluster)
+	if err != nil {
+		return nil, nil, err
+	}
+	rc, err := c.UserSDK.Regional(route.Deployment)
+	return rc, setHeaders(map[string]string{"X-RawTree-Organization-Id": orgID, "X-RawTree-Cluster-Id": route.ID}), err
+}
+
+// DeploymentClient returns the SDK client of a regional deployment, and the
+// request editor that selects the organization by ID. A nil deployment is the
+// default deployment.
+func (c *RawtreeClient) DeploymentClient(ctx context.Context, dep *Deployment) (*rawtree.ClientWithResponses, rawtree.RequestEditorFn, error) {
+	orgID, err := c.OrganizationID(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var d Deployment
+	if dep != nil {
+		d = *dep
+	}
+	rc, err := c.UserSDK.Regional(d)
+	return rc, setHeaders(map[string]string{"X-RawTree-Organization-Id": orgID}), err
+}
+
+// The organization and cluster name query parameters are deprecated in the
+// API, so headers select them.
+func setHeaders(headers map[string]string) rawtree.RequestEditorFn {
+	return func(_ context.Context, req *http.Request) error {
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		return nil
+	}
 }
 
 // Global calls an organization-level endpoint on the global API with the
@@ -360,4 +449,12 @@ func Value[T any](n nullable.Nullable[T]) *T {
 		return &v
 	}
 	return nil
+}
+
+// Null returns the nullable SDK field for an optional value: null when v is nil.
+func Null[T any](v *T) nullable.Nullable[T] {
+	if v == nil {
+		return nullable.NewNullNullable[T]()
+	}
+	return nullable.NewNullableWithValue(*v)
 }
