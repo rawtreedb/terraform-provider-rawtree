@@ -95,6 +95,10 @@ func (r *FederationRuleResource) Metadata(_ context.Context, req resource.Metada
 
 func resourceSchema() schema.Schema {
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	// The API deletes a rule together with its principal. With a replacement,
+	// Terraform deletes the rule before a principal that is replaced in the
+	// same apply, and does not send an update for a rule that is gone.
+	principal := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	return schema.Schema{
 		Description: "Manages a workload federation rule on a cluster. A rule lets tokens from a rawtree_federation_issuer that match its audiences and claim conditions act as a user or service account. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
 		Attributes: map[string]schema.Attribute{
@@ -159,13 +163,15 @@ func resourceSchema() schema.Schema {
 				},
 			},
 			"principal_type": schema.StringAttribute{
-				Description: "Identity the workload acts as: service_account or user.",
-				Required:    true,
-				Validators:  []validator.String{stringvalidator.OneOf("service_account", "user")},
+				Description:   "Identity the workload acts as: service_account or user. A change replaces the rule.",
+				Required:      true,
+				PlanModifiers: principal,
+				Validators:    []validator.String{stringvalidator.OneOf("service_account", "user")},
 			},
 			"principal_id": schema.StringAttribute{
-				Description: "ID of the service account (rawtree_service_account.id) or user.",
-				Required:    true,
+				Description:   "ID of the service account (rawtree_service_account.id) or user. A change replaces the rule, and the rule ID changes.",
+				Required:      true,
+				PlanModifiers: principal,
 			},
 			"permission": schema.StringAttribute{
 				Description: "Permission level, as for API keys: admin, read_write, write_only or read_only. Exactly one of permission or database_roles is required.",
