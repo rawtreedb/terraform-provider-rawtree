@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"reflect"
 	"strings"
 
@@ -18,6 +17,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/oapi-codegen/nullable"
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -61,22 +63,10 @@ type DestinationModel struct {
 	NatsConsumer   types.String   `tfsdk:"nats_consumer"`
 }
 
-// connectorItem is the API representation (ConnectorItem in the OpenAPI spec).
-type connectorItem struct {
-	ID                    string          `json:"id"`
-	Name                  string          `json:"name"`
-	Type                  string          `json:"type"`
-	Destinations          []destination   `json:"destinations"`
-	Settings              json.RawMessage `json:"settings"`
-	Status                string          `json:"status"`
-	CredentialsConfigured bool            `json:"credentials_configured"`
-	SlotOwned             *bool           `json:"slot_owned"`
-	Revision              int64           `json:"revision"`
-	CreatedAt             string          `json:"created_at"`
-	UpdatedAt             string          `json:"updated_at"`
-}
-
-// destination is a ConnectorDestination; source fields are inline and depend on the type.
+// destination is a connector destination with the source fields of every
+// connector type. The generated destination types are oneOf unions with one
+// variant for each connector type, so the provider keeps this flat form and
+// converts through JSON with recode. The unions keep the JSON unchanged.
 type destination struct {
 	ID             string   `json:"id,omitempty"`
 	Database       string   `json:"database"`
@@ -251,19 +241,26 @@ func (r *ConnectorResource) Create(ctx context.Context, req resource.CreateReque
 		resp.Diagnostics.AddError("Invalid connector settings", err.Error())
 		return
 	}
-	body := map[string]any{
-		"name":         plan.Name.ValueString(),
-		"type":         plan.Type.ValueString(),
-		"destinations": requestDestinations(plan.Destinations, nil, true),
-		"settings":     settings,
+	body := rawtree.CreateConnectorRequest{
+		Name:     plan.Name.ValueString(),
+		Type:     rawtree.ConnectorType(plan.Type.ValueString()),
+		Settings: settings,
 	}
+	recode(requestDestinations(plan.Destinations, nil, true), &body.Destinations)
 	wantStatus := plan.Status.ValueString()
-	var item connectorItem
-	if err := r.client.InCluster(ctx, plan.Cluster.ValueString(), http.MethodPost, "/v1/connectors", nil, body, &item); err != nil {
+	var item *rawtree.ConnectorItem
+	sdk, route, err := r.client.ClusterClient(ctx, plan.Cluster.ValueString())
+	if err == nil {
+		var cr *rawtree.ConnectorsCreateResp
+		if cr, err = sdk.ConnectorsCreateWithResponse(ctx, nil, body, route); err == nil {
+			item, err = client.Result("create connector", cr.StatusCode(), cr.Body, cr.JSON201)
+		}
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating connector", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(applyItem(&plan, &item)...)
+	resp.Diagnostics.Append(applyItem(&plan, item)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -271,11 +268,16 @@ func (r *ConnectorResource) Create(ctx context.Context, req resource.CreateReque
 
 	// The create request has no status, so pausing at creation is a second call.
 	if wantStatus == "paused" && item.Status != "paused" {
-		if err := r.client.InCluster(ctx, plan.Cluster.ValueString(), http.MethodPatch, connectorPath(item.ID), nil, map[string]any{"status": "paused"}, &item); err != nil {
+		pause := rawtree.UpdateConnectorRequest{Status: nullable.NewNullableWithValue(rawtree.ConnectorStatus("paused"))}
+		ur, err := sdk.ConnectorsUpdateWithResponse(ctx, item.Id, nil, pause, route)
+		if err == nil {
+			item, err = client.Result("pause connector", ur.StatusCode(), ur.Body, ur.JSON200)
+		}
+		if err != nil {
 			resp.Diagnostics.AddError("Error pausing connector", err.Error())
 			return
 		}
-		resp.Diagnostics.Append(applyItem(&plan, &item)...)
+		resp.Diagnostics.Append(applyItem(&plan, item)...)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	}
 }
@@ -287,8 +289,7 @@ func (r *ConnectorResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
-	var item connectorItem
-	err := r.client.InCluster(ctx, state.Cluster.ValueString(), http.MethodGet, connectorPath(state.ID.ValueString()), nil, nil, &item)
+	item, err := r.get(ctx, state)
 	// A 404 for the cluster or the organization does not mean that the connector is gone.
 	if client.IsAPIError(err, http.StatusNotFound, connectorNotFound) {
 		resp.State.RemoveResource(ctx)
@@ -298,7 +299,7 @@ func (r *ConnectorResource) Read(ctx context.Context, req resource.ReadRequest, 
 		resp.Diagnostics.AddError("Error reading connector", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(applyItem(&state, &item)...)
+	resp.Diagnostics.Append(applyItem(&state, item)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -312,13 +313,15 @@ func (r *ConnectorResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	body := map[string]any{}
+	var body rawtree.UpdateConnectorRequest
 	if !plan.Name.Equal(state.Name) {
-		body["name"] = plan.Name.ValueString()
+		body.Name = nullable.NewNullableWithValue(plan.Name.ValueString())
 	}
 	planDest := requestDestinations(plan.Destinations, state.Destinations, false)
 	if !reflect.DeepEqual(planDest, requestDestinations(state.Destinations, state.Destinations, false)) {
-		body["destinations"] = planDest
+		var dests []rawtree.ConnectorDestinationRequest
+		recode(planDest, &dests)
+		body.Destinations = nullable.NewNullableWithValue(dests)
 	}
 	if !plan.SettingsJSON.Equal(state.SettingsJSON) || !plan.CredentialsVersion.Equal(state.CredentialsVersion) {
 		// Credentials are not in state, so they are resent from config with every settings change.
@@ -327,22 +330,32 @@ func (r *ConnectorResource) Update(ctx context.Context, req resource.UpdateReque
 			resp.Diagnostics.AddError("Invalid connector settings", err.Error())
 			return
 		}
-		body["settings"] = settings
+		body.Settings = nullable.NewNullableWithValue(settings)
 	}
 	if !plan.Status.IsUnknown() && !plan.Status.Equal(state.Status) {
-		body["status"] = plan.Status.ValueString()
+		body.Status = nullable.NewNullableWithValue(rawtree.ConnectorStatus(plan.Status.ValueString()))
 	}
 
-	var item connectorItem
-	method := http.MethodPatch
-	if len(body) == 0 {
-		method, body = http.MethodGet, nil
+	var item *rawtree.ConnectorItem
+	var err error
+	if reflect.DeepEqual(body, rawtree.UpdateConnectorRequest{}) {
+		// Nothing to send: read the connector for the computed attributes.
+		item, err = r.get(ctx, state)
+	} else {
+		var sdk *rawtree.ClientWithResponses
+		var route rawtree.RequestEditorFn
+		if sdk, route, err = r.client.ClusterClient(ctx, state.Cluster.ValueString()); err == nil {
+			var ur *rawtree.ConnectorsUpdateResp
+			if ur, err = sdk.ConnectorsUpdateWithResponse(ctx, state.ID.ValueString(), nil, body, route); err == nil {
+				item, err = client.Result("update connector", ur.StatusCode(), ur.Body, ur.JSON200)
+			}
+		}
 	}
-	if err := r.client.InCluster(ctx, state.Cluster.ValueString(), method, connectorPath(state.ID.ValueString()), nil, body, &item); err != nil {
+	if err != nil {
 		resp.Diagnostics.AddError("Error updating connector", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(applyItem(&plan, &item)...)
+	resp.Diagnostics.Append(applyItem(&plan, item)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -352,7 +365,12 @@ func (r *ConnectorResource) Delete(ctx context.Context, req resource.DeleteReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	err := r.client.InCluster(ctx, state.Cluster.ValueString(), http.MethodDelete, connectorPath(state.ID.ValueString()), nil, nil, nil)
+	sdk, route, err := r.client.ClusterClient(ctx, state.Cluster.ValueString())
+	if err == nil {
+		var dr *http.Response
+		dr, err = sdk.ConnectorsDelete(ctx, state.ID.ValueString(), nil, route)
+		err = client.Discard("delete connector", dr, err)
+	}
 	if err != nil && !client.IsAPIError(err, http.StatusNotFound, connectorNotFound) {
 		resp.Diagnostics.AddError("Error deleting connector", err.Error())
 	}
@@ -372,8 +390,24 @@ func (r *ConnectorResource) ImportState(ctx context.Context, req resource.Import
 // connectorNotFound is the API message for a missing connector.
 const connectorNotFound = "Connector not found."
 
-func connectorPath(id string) string {
-	return "/v1/connectors/" + url.PathEscape(id)
+func (r *ConnectorResource) get(ctx context.Context, m ConnectorModel) (*rawtree.ConnectorItem, error) {
+	sdk, route, err := r.client.ClusterClient(ctx, m.Cluster.ValueString())
+	if err != nil {
+		return nil, err
+	}
+	gr, err := sdk.ConnectorsGetWithResponse(ctx, m.ID.ValueString(), nil, route)
+	if err != nil {
+		return nil, err
+	}
+	return client.Result("read connector", gr.StatusCode(), gr.Body, gr.JSON200)
+}
+
+// recode converts between the flat destinations of the provider and the
+// generated union types, through JSON.
+// ponytail: both sides hold only strings, booleans and lists of them, so the conversion cannot fail.
+func recode(in, out any) {
+	b, _ := json.Marshal(in)
+	_ = json.Unmarshal(b, out)
 }
 
 // requestDestinations builds the request destinations. On update, a destination
@@ -430,25 +464,27 @@ func requestDestinations(dests, saved []DestinationModel, creating bool) []desti
 
 // applyItem copies the API response into the model. settings_json keeps the
 // configured string while every configured key matches the API value.
-func applyItem(m *ConnectorModel, item *connectorItem) diag.Diagnostics {
+func applyItem(m *ConnectorModel, item *rawtree.ConnectorItem) diag.Diagnostics {
 	var diags diag.Diagnostics
-	m.ID = types.StringValue(item.ID)
+	m.ID = types.StringValue(item.Id)
 	// The API trims the name: keep the configured spelling when only that differs.
 	if m.Name.IsNull() || m.Name.IsUnknown() || strings.TrimSpace(m.Name.ValueString()) != item.Name {
 		m.Name = types.StringValue(item.Name)
 	}
-	m.Type = types.StringValue(item.Type)
-	m.Status = types.StringValue(item.Status)
+	m.Type = types.StringValue(string(item.Type))
+	m.Status = types.StringValue(string(item.Status))
 	m.CredentialsConfigured = types.BoolValue(item.CredentialsConfigured)
-	m.SlotOwned = types.BoolPointerValue(item.SlotOwned)
+	m.SlotOwned = types.BoolPointerValue(client.Value(item.SlotOwned))
 	m.Revision = types.Int64Value(item.Revision)
 	m.CreatedAt = types.StringValue(item.CreatedAt)
 	m.UpdatedAt = types.StringValue(item.UpdatedAt)
 	m.CredentialsJSON = types.StringNull()
 
 	prior := m.Destinations
-	m.Destinations = make([]DestinationModel, 0, len(item.Destinations))
-	for i, d := range item.Destinations {
+	var dests []destination
+	recode(item.Destinations, &dests)
+	m.Destinations = make([]DestinationModel, 0, len(dests))
+	for i, d := range dests {
 		// The API stores postgres tables as lowercase schema.table: keep the configured spelling.
 		if i < len(prior) && samePostgresTables(prior[i].PostgresTables, d.PostgresTables) {
 			d.PostgresTables = stringSlice(prior[i].PostgresTables)
@@ -467,11 +503,8 @@ func applyItem(m *ConnectorModel, item *connectorItem) diag.Diagnostics {
 	}
 
 	var remote any
-	if len(item.Settings) > 0 {
-		if err := json.Unmarshal(item.Settings, &remote); err != nil {
-			diags.AddError("Invalid connector settings from API", err.Error())
-			return diags
-		}
+	if item.Settings != nil {
+		remote = item.Settings
 	}
 	if !m.SettingsJSON.IsNull() && !m.SettingsJSON.IsUnknown() {
 		var local any
