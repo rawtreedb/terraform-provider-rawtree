@@ -164,7 +164,7 @@ func resourceSchema() schema.Schema {
 				Required:    true,
 			},
 			"region_id": schema.StringAttribute{
-				Description: "Region to create the cluster in: its ID from `rtree cluster regions`, its name or its cloud region. A change to a different region forces a new resource.",
+				Description: "Region to create the cluster in: its ID from `rtree cluster regions`, or its name or cloud region when only one region has it. A change to a different region forces a new resource.",
 				Required:    true,
 			},
 			"replicas": schema.Int64Attribute{
@@ -314,7 +314,13 @@ func (r *ClusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 	if resp.Diagnostics.HasError() || plan.IsUnknown() || plan.Equal(state) {
 		return
 	}
-	if planned, err := r.region(ctx, plan.ValueString()); err == nil {
+	planned, err := r.region(ctx, plan.ValueString())
+	if errors.Is(err, errAmbiguousRegion) {
+		// A replacement plan would hide the real problem until the create fails.
+		resp.Diagnostics.AddAttributeError(path.Root("region_id"), "Ambiguous region", err.Error())
+		return
+	}
+	if err == nil {
 		if current, err := r.region(ctx, state.ValueString()); err == nil && planned.ID == current.ID {
 			return
 		}
@@ -540,12 +546,37 @@ func (r *ClusterResource) region(ctx context.Context, id string) (*client.Region
 	if err != nil {
 		return nil, err
 	}
+	return pickRegion(regions, id, r.client.Organization)
+}
+
+// errAmbiguousRegion reports a region name or cloud region that more than one region has.
+var errAmbiguousRegion = errors.New("ambiguous region_id")
+
+// pickRegion selects a region by ID, or by a name or cloud region that only one region has.
+// Two regions can share both, for example two deployments in one cloud region, and a
+// wrong choice puts the cluster in the wrong place.
+func pickRegion(regions []client.Region, id, organization string) (*client.Region, error) {
+	var found []client.Region
 	for _, reg := range regions {
-		if reg.ID == id || reg.Name == id || reg.CloudRegion == id {
+		if reg.ID == id {
 			return &reg, nil
 		}
+		if reg.Name == id || reg.CloudRegion == id {
+			found = append(found, reg)
+		}
 	}
-	return nil, fmt.Errorf("region %q not found in organization %q; `rtree cluster regions` lists them", id, r.client.Organization)
+	switch len(found) {
+	case 0:
+		return nil, fmt.Errorf("region %q not found in organization %q; `rtree cluster regions` lists them", id, organization)
+	case 1:
+		return &found[0], nil
+	}
+	ids := make([]string, len(found))
+	for i, reg := range found {
+		ids[i] = reg.ID
+	}
+	return nil, fmt.Errorf("%w %q: it matches %d regions of organization %q. Set region_id to one of these region IDs: %s",
+		errAmbiguousRegion, id, len(found), organization, strings.Join(ids, ", "))
 }
 
 // regionOf finds the region served by a deployment, for imported clusters.
