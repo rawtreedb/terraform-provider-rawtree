@@ -22,8 +22,13 @@ func TestTableURL(t *testing.T) {
 
 func TestDataSendsAPIKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer rt_key" {
-			t.Errorf("auth header: %q", r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer rt_key" || r.Header.Get("User-Agent") != "terraform-provider-rawtree" {
+			t.Errorf("headers: %v", r.Header)
+		}
+		if r.URL.Path == "/v1/databases/missing" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not_found","message":"Database not found.","hint":""}`))
+			return
 		}
 		_, _ = w.Write([]byte(`{"databases":[{"name":"default"}]}`))
 	}))
@@ -34,6 +39,10 @@ func TestDataSendsAPIKey(t *testing.T) {
 	}
 	if err := c.Data(context.Background(), http.MethodGet, "/v1/databases", nil, nil, &out); err != nil || out.Databases[0].Name != "default" {
 		t.Fatalf("%v %+v", err, out)
+	}
+	err := c.Data(context.Background(), http.MethodGet, "/v1/databases/missing", nil, nil, nil)
+	if !IsNotFound(err) || !IsAPIError(err, http.StatusNotFound, "Database not found.") {
+		t.Errorf("want 404 APIError, got %v", err)
 	}
 }
 

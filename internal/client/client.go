@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 )
 
-// RawtreeClient is the API client shared between provider and resources.
+// RawtreeClient is the API client shared between provider and resources. It
+// is a thin wrapper on the RawTree Go SDK, which sends the requests.
 //
 // The API key (rt_...) is bound to one organization, cluster and default
 // database. It can manage databases, tables, API keys and workflows, and it is
@@ -25,34 +27,17 @@ type RawtreeClient struct {
 	Database     string
 	// Project is only used by rawtree_supabase_cdc_ingestion, which passes it
 	// to the supabase-etl worker image unchanged.
-	Project    string
-	HTTPClient *http.Client
+	Project string
+	// SDK has the generated operations, for resources that move to typed calls.
+	SDK *rawtree.Client
 }
 
 // APIError is a non-2xx response from the RawTree API.
-type APIError struct {
-	Status  int
-	Code    string `json:"error"`
-	Message string `json:"message"`
-	Hint    string `json:"hint"`
-	Body    string `json:"-"`
-}
-
-func (e *APIError) Error() string {
-	msg := e.Message
-	if msg == "" {
-		msg = e.Body
-	}
-	if e.Hint != "" {
-		msg += " (" + e.Hint + ")"
-	}
-	return fmt.Sprintf("rawtree API returned %d: %s", e.Status, msg)
-}
+type APIError = rawtree.APIError
 
 // IsNotFound reports whether err is a 404 from the RawTree API.
 func IsNotFound(err error) bool {
-	var apiErr *APIError
-	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+	return rawtree.IsNotFound(err)
 }
 
 // IsAPIError reports whether err is an API response with this status and message.
@@ -64,13 +49,16 @@ func IsAPIError(err error, status int, message string) bool {
 
 // New creates a new RawtreeClient.
 func New(apiKey, apiURL, org, database, project string) *RawtreeClient {
+	apiURL = strings.TrimRight(apiURL, "/")
+	// ponytail: rawtree.New fails only on a bad ClientOption, and none are passed.
+	sdk, _ := rawtree.New(apiURL, apiKey)
 	return &RawtreeClient{
 		APIKey:       apiKey,
-		APIURL:       strings.TrimRight(apiURL, "/"),
+		APIURL:       apiURL,
 		Organization: org,
 		Database:     database,
 		Project:      project,
-		HTTPClient:   &http.Client{Timeout: 60 * time.Second},
+		SDK:          sdk,
 	}
 }
 
@@ -106,6 +94,8 @@ func (c *RawtreeClient) Data(ctx context.Context, method, path string, query url
 	return c.do(ctx, method, path, query, body, out)
 }
 
+// do sends an untyped request through the SDK, which adds the API key and
+// the timeout.
 func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	u := c.APIURL + path
 	if len(query) > 0 {
@@ -123,13 +113,18 @@ func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.V
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "terraform-provider-rawtree")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.HTTPClient.Do(req)
+	sdk := c.SDK.ClientInterface.(*rawtree.BaseClient)
+	for _, edit := range sdk.RequestEditors {
+		if err := edit(ctx, req); err != nil {
+			return err
+		}
+	}
+	resp, err := sdk.Client.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
@@ -138,10 +133,8 @@ func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.V
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode >= 300 {
-		apiErr := &APIError{Status: resp.StatusCode, Body: strings.TrimSpace(string(data))}
-		_ = json.Unmarshal(data, apiErr)
-		return fmt.Errorf("%s %s: %w", method, path, apiErr)
+	if err := rawtree.CheckResponse(resp.StatusCode, data); err != nil {
+		return fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	if out == nil || len(bytes.TrimSpace(data)) == 0 {
 		return nil
