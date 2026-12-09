@@ -162,3 +162,10 @@ func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.V
 	}
 	return nil
 }
+
+// JSONBody encodes a request body that a resource builds itself.
+// ponytail: the bodies hold only strings, booleans, numbers, slices and maps of them, so Marshal cannot fail.
+func JSONBody(v any) io.Reader {
+	b, _ := json.Marshal(v)
+	return bytes.NewReader(b)
+}
