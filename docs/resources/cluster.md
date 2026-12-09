@@ -51,7 +51,7 @@ resource "rawtree_cluster" "byo_s3" {
 ### Required
 
 - `name` (String) - Cluster name. Can be changed in place.
-- `region_id` (String) - Region to create the cluster in, from `rtree cluster regions`. The region name or cloud region is also accepted. A change to a different region forces a new resource; a different identifier of the same region does not.
+- `region_id` (String) - Region to create the cluster in, from `rtree cluster regions`. The region name or cloud region is also accepted when only one region has it; if two regions share it, the provider stops with an error that lists their IDs. A change to a different region forces a new resource; a different identifier of the same region does not.
 - `replicas` (Number) - Number of replicas. Changing it forces a new resource.
 - `min_size` (String) - Initial and minimum size per replica as `CPU_CORES:MEMORY_GIB`, for example `2:8`. `rtree cluster sizes` (or `GET /v1/clusters/sizes`) lists the valid sizes; the API rejects other values at apply time. Changing it forces a new resource.
 
@@ -59,7 +59,7 @@ resource "rawtree_cluster" "byo_s3" {
 
 - `max_size` (String) - Maximum autoscaling size per replica as `CPU_CORES:MEMORY_GIB`. Defaults to `min_size`. Changing it forces a new resource.
 - `idle_timeout_minutes` (Number) - Minutes without activity before the cluster pauses: `0` disables idling, else 15 to 43200 (30 days). Defaults to the API default. Can be changed in place.
-- `deletion_protection` (Boolean) - When `true` (the default), Terraform refuses to delete the cluster. This also blocks a replacement.
+- `deletion_protection` (Boolean) - When `true` (the default), Terraform refuses to delete the cluster. This also blocks a replacement. A refused `terraform destroy` still removes the outputs of the configuration from the state; the next `terraform apply` restores them.
 - `s3_storage` (Object) - Customer-owned S3 storage. Omit for RawTree-managed storage. Requires `external_id`. Changing it forces a new resource.
   - `data_bucket` (String, Required) - Bucket for cluster data.
   - `data_path` (String) - Path prefix in the data bucket. Default `""`.
