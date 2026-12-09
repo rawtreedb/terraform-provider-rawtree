@@ -159,7 +159,9 @@ func (p *RawtreeProvider) Resources(_ context.Context) []func() resource.Resourc
 	return []func() resource.Resource{
 		api_key.NewResource,
 		cluster.NewResource,
-		connector.NewResource,
+		connector.NewKafkaResource,
+		connector.NewNatsResource,
+		connector.NewPostgresResource,
 		database.NewResource,
 		federation_issuer.NewResource,
 		federation_rule.NewResource,

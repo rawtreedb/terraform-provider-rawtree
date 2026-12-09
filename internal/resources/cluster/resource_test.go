@@ -3,8 +3,10 @@ package cluster
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -380,5 +382,28 @@ func TestRegionAliasDoesNotReplace(t *testing.T) {
 		if got := len(resp.RequiresReplace) > 0; got != replace {
 			t.Errorf("region_id %q: replace = %v, want %v", region, got, replace)
 		}
+	}
+}
+
+// Two deployments in one cloud region give two regions with the same name and cloud region.
+func TestPickRegionRefusesAmbiguousName(t *testing.T) {
+	regions := []client.Region{
+		{ID: "id-default", Name: "N. Virginia", CloudRegion: "us-east-1"},
+		{ID: "id-regional", Name: "N. Virginia", CloudRegion: "us-east-1"},
+		{ID: "id-ireland", Name: "Ireland", CloudRegion: "eu-west-1"},
+	}
+	for _, id := range []string{"us-east-1", "N. Virginia"} {
+		_, err := pickRegion(regions, id, "acme")
+		if !errors.Is(err, errAmbiguousRegion) || !strings.Contains(err.Error(), "id-default, id-regional") {
+			t.Errorf("%q: want an ambiguity error that lists both IDs, got %v", id, err)
+		}
+	}
+	for id, want := range map[string]string{"id-regional": "id-regional", "eu-west-1": "id-ireland", "Ireland": "id-ireland"} {
+		if got, err := pickRegion(regions, id, "acme"); err != nil || got.ID != want {
+			t.Errorf("%q: want region %s, got %+v, %v", id, want, got, err)
+		}
+	}
+	if _, err := pickRegion(regions, "nowhere", "acme"); err == nil || errors.Is(err, errAmbiguousRegion) {
+		t.Errorf("unknown region: want a not-found error, got %v", err)
 	}
 }
