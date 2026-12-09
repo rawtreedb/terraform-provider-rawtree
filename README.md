@@ -11,7 +11,9 @@ Use this provider to manage [RawTree](https://rawtree.com) databases, tables, AP
 | [`rawtree_api_key`](docs/resources/api_key.md) | API key with a permission level or database roles | API key |
 | [`rawtree_workflow`](docs/resources/workflow.md) | Scheduled SQL query with table, HTTP and Slack sinks | API key |
 | [`rawtree_cluster`](docs/resources/cluster.md) | Cluster in an organization region | Access token (interactive use only) |
-| [`rawtree_connector`](docs/resources/connector.md) | Kafka, Postgres or NATS connector | Access token (interactive use only) |
+| [`rawtree_kafka_connector`](docs/resources/kafka_connector.md) | Kafka connector | Access token (interactive use only) |
+| [`rawtree_nats_connector`](docs/resources/nats_connector.md) | NATS connector | Access token (interactive use only) |
+| [`rawtree_postgres_connector`](docs/resources/postgres_connector.md) | PostgreSQL connector | Access token (interactive use only) |
 | [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md) | Supabase Postgres CDC ingestion via ECS Fargate | API key |
 | [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md) | Real-time AWS WAF log streaming via Kinesis Data Firehose | API key |
 | [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md) | Real-time CloudFront access log streaming via Kinesis and Firehose | API key |
@@ -41,7 +43,7 @@ Use this provider to manage [RawTree](https://rawtree.com) databases, tables, AP
 
 ## Requirements
 
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0 (>= 1.11 for `rawtree_connector` credentials, which are write-only)
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0 (>= 1.11 for the connector resources, which have write-only attributes)
 - [Go](https://golang.org/doc/install) >= 1.26 (to build the provider)
 - AWS credentials with the [required permissions](#required-aws-permissions) (ingestion resources only)
 - A [RawTree](https://rawtree.com) account with an API key (`rt_...`), and an access token for the access-token resources
