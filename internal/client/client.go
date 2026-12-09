@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
 )
 
@@ -168,4 +169,13 @@ func (c *RawtreeClient) do(ctx context.Context, method, path string, query url.V
 func JSONBody(v any) io.Reader {
 	b, _ := json.Marshal(v)
 	return bytes.NewReader(b)
+}
+
+// Value returns a pointer to the value of a nullable SDK field, or nil when
+// the field is null or missing.
+func Value[T any](n nullable.Nullable[T]) *T {
+	if v, err := n.Get(); err == nil {
+		return &v
+	}
+	return nil
 }
