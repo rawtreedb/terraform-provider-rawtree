@@ -128,7 +128,7 @@ func TestModifyPlanDrift(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r := &WafIngestionResource{client: client.New(tt.providerKey, tt.providerURL, "", tt.providerDB, "")}
+			r := &WafIngestionResource{client: client.New(tt.providerKey, "", tt.providerURL, "", "", tt.providerDB, "")}
 			s := resourceSchema()
 			// Config only matters for database; other values are ignored by ModifyPlan.
 			config := testValues(url, "", tt.configDB, "")
@@ -166,7 +166,7 @@ func TestModifyPlanDrift(t *testing.T) {
 func TestModifyPlan_SkipsOnCreateAndDestroy(t *testing.T) {
 	t.Parallel()
 
-	r := &WafIngestionResource{client: client.New("k", "https://api.rawtree.com", "", "", "")}
+	r := &WafIngestionResource{client: client.New("k", "", "https://api.rawtree.com", "", "", "", "")}
 	s := resourceSchema()
 	null := tftypes.NewValue(testSchemaType(), nil)
 	vals := testValues("https://api.rawtree.com", util.HashString("k"), nil, "x")
@@ -188,7 +188,7 @@ func TestModifyPlan_SkipsOnCreateAndDestroy(t *testing.T) {
 // time. The plan must not replace it with the provider default.
 func TestModifyPlanKeepsUnknownDatabase(t *testing.T) {
 	url := "https://api.rawtree.com"
-	r := &WafIngestionResource{client: client.New("k", url, "", "fallback", "")}
+	r := &WafIngestionResource{client: client.New("k", "", url, "", "", "fallback", "")}
 	s := resourceSchema()
 	state := testValues(url, util.HashString("k"), ptr("analytics"), "https://api.rawtree.com/v1/tables/t?database=analytics&transform=firehose")
 	config := map[string]tftypes.Value{}
