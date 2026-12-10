@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
+	"github.com/rawtreedb/terraform-provider-rawtree/internal/util"
 )
 
 var (
@@ -90,6 +91,7 @@ func (r *WorkflowResource) Create(ctx context.Context, req resource.CreateReques
 			"The API created the workflow but did not confirm its schedule: "+err.Error())
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(w, plan, nil, true))...)
+	resp.Diagnostics.Append(util.SetIdentityID(ctx, resp.Identity, types.StringValue(w.ID))...)
 	resp.Diagnostics.Append(saveSinkURLs(ctx, resp.Private, w)...)
 }
 
@@ -143,6 +145,7 @@ func (r *WorkflowResource) Read(ctx context.Context, req resource.ReadRequest, r
 	urls := map[string]string{}
 	_ = json.Unmarshal(stored, &urls)
 	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(w, state, urls, false))...)
+	resp.Diagnostics.Append(util.SetIdentityID(ctx, resp.Identity, types.StringValue(w.ID))...)
 	resp.Diagnostics.Append(saveSinkURLs(ctx, resp.Private, w)...)
 }
 
@@ -167,6 +170,7 @@ func (r *WorkflowResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(w, plan, nil, true))...)
+	resp.Diagnostics.Append(util.SetIdentityID(ctx, resp.Identity, types.StringValue(w.ID))...)
 	resp.Diagnostics.Append(saveSinkURLs(ctx, resp.Private, w)...)
 }
 
@@ -187,7 +191,9 @@ func (r *WorkflowResource) Delete(ctx context.Context, req resource.DeleteReques
 }
 
 func (r *WorkflowResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), req.ID)...)
+	id, diags := util.ImportID(ctx, req)
+	resp.Diagnostics.Append(diags...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
 
 // decodeResponse checks a workflow response and decodes its body into out.
