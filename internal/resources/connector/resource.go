@@ -179,7 +179,7 @@ func connectorSchema(source string, settings, destination map[string]schema.Attr
 		NestedObject: schema.NestedAttributeObject{Attributes: dest},
 	}
 	return schema.Schema{
-		Description: "Manages a RawTree connector that streams from " + source + " into RawTree tables. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
+		Description: "Manages a Tinybird RawTree connector that streams from " + source + " into RawTree tables. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
 		Attributes:  attrs,
 	}
 }

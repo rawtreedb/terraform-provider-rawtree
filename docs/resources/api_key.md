@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_api_key Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_api_key Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree API key.
+  Manages a Tinybird RawTree API key.
 ---
 
 # rawtree_api_key (Resource)
 
-Manages a RawTree API key in the provider cluster. API keys are immutable: changing any attribute deletes the key and creates a new one with a new token.
+Manages a Tinybird RawTree API key in the provider cluster. API keys are immutable: changing any attribute deletes the key and creates a new one with a new token.
 
 ## Example Usage
 

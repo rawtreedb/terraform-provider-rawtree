@@ -1,15 +1,15 @@
 ---
-page_title: "rawtree_cluster Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_cluster Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a dedicated RawTree cluster in the provider organization.
+  Manages a dedicated Tinybird RawTree cluster in the provider organization.
 ---
 
 # rawtree_cluster (Resource)
 
 Manages a dedicated cluster in the provider organization. The create request goes to the deployment of the chosen region, and Terraform then waits until the cluster reports ready (up to 30 minutes). If the cluster reaches the `error` phase or the wait times out, the resource is saved as tainted so the next apply replaces it.
 
-Only `name`, `idle_timeout_minutes` and `deletion_protection` can change in place. Any other change replaces the cluster and destroys its data. `deletion_protection` is `true` by default and blocks the deletion and the replacement: set it to `false` and apply before you destroy or replace the cluster. Deleting the cluster returns at once; RawTree cleans up the infrastructure asynchronously. Stopping and resuming a cluster is not managed by this resource; the cluster pauses by itself after `idle_timeout_minutes`.
+Only `name`, `idle_timeout_minutes` and `deletion_protection` can change in place. Any other change replaces the cluster and destroys its data. `deletion_protection` is `true` by default and blocks the deletion and the replacement: set it to `false` and apply before you destroy or replace the cluster. Deleting the cluster returns at once; Tinybird RawTree cleans up the infrastructure asynchronously. Stopping and resuming a cluster is not managed by this resource; the cluster pauses by itself after `idle_timeout_minutes`.
 
 Requires the provider `access_token` and `organization`. API keys (`rt_...`) cannot manage clusters.
 

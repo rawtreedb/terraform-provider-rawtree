@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_postgres_connector Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_postgres_connector Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree connector that streams changes of a PostgreSQL publication into RawTree tables.
+  Manages a Tinybird RawTree connector that streams changes of a PostgreSQL publication into RawTree tables.
 ---
 
 # rawtree_postgres_connector (Resource)
 
-Manages a PostgreSQL connector in a cluster. The connector reads a publication through logical replication and writes each set of source tables into a RawTree table (a destination).
+Manages a PostgreSQL connector in a cluster. The connector reads a publication through logical replication and writes each set of source tables into a Tinybird RawTree table (a destination).
 
 Secrets go in write-only attributes (`_wo`). Terraform never stores them in state or plan files. Because Terraform cannot see a change of a write-only value, change `credentials_wo_version` to send new values. Write-only attributes need Terraform 1.11 or later.
 

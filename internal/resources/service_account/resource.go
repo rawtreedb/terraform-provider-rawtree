@@ -53,7 +53,7 @@ func resourceSchema() schema.Schema {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a RawTree service account in the provider organization. The API has no update endpoint, so any change replaces the service account. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
+		Description: "Manages a Tinybird RawTree service account in the provider organization. The API has no update endpoint, so any change replaces the service account. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Service account ID. Use it as principal_id in a rawtree_federation_rule.",

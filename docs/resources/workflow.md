@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_workflow Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_workflow Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree workflow: a SQL query that runs on a schedule and delivers its rows to sinks.
+  Manages a Tinybird RawTree workflow: a SQL query that runs on a schedule and delivers its rows to sinks.
 ---
 
 # rawtree_workflow (Resource)
 
-Manages a RawTree workflow. A workflow runs a SQL query on a cron schedule (or only when started manually) and delivers the rows to up to five sinks: a RawTree table, an HTTP endpoint or a Slack channel.
+Manages a Tinybird RawTree workflow. A workflow runs a SQL query on a cron schedule (or only when started manually) and delivers the rows to up to five sinks: a RawTree table, an HTTP endpoint or a Slack channel.
 
 Sinks are managed inline. On update the provider sends the full sink list with the IDs of the existing sinks, so the API updates those sinks in place. A sink keeps its ID while the sink at the same position in the list keeps its kind (`table`, `http` or `slack`). Sinks removed from the list are deleted.
 

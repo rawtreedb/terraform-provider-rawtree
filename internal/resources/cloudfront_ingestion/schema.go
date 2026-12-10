@@ -130,7 +130,7 @@ func resourceSchema() schema.Schema {
 	defaultList := defaultFieldsListValue()
 
 	return schema.Schema{
-		Description: "Manages real-time CloudFront log ingestion into Rawtree. Creates a Kinesis Data Stream, " +
+		Description: "Manages real-time CloudFront log ingestion into Tinybird RawTree. Creates a Kinesis Data Stream, " +
 			"Kinesis Data Firehose delivery stream with HTTP endpoint destination, and a CloudFront real-time " +
 			"log configuration to stream CloudFront access logs to Rawtree, with S3 backup for failed deliveries.",
 		Attributes: map[string]schema.Attribute{
@@ -143,7 +143,7 @@ func resourceSchema() schema.Schema {
 			},
 			"table": schema.StringAttribute{
 				Required:    true,
-				Description: "The Rawtree table name to ingest CloudFront logs into. Will be auto-created on first insert.",
+				Description: "The RawTree table name to ingest CloudFront logs into. Will be auto-created on first insert.",
 			},
 			"distribution_id": schema.StringAttribute{
 				Required:    true,
@@ -214,7 +214,7 @@ func resourceSchema() schema.Schema {
 
 			"api_url": schema.StringAttribute{
 				Computed:    true,
-				Description: "The Rawtree API URL (from provider config).",
+				Description: "The RawTree API URL (from provider config).",
 			},
 			"api_key_hash": schema.StringAttribute{
 				Computed:    true,

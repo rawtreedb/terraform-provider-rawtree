@@ -13,7 +13,7 @@ import (
 
 func resourceSchema() schema.Schema {
 	return schema.Schema{
-		Description: "Manages real-time AWS WAF log ingestion into Rawtree. Creates a Kinesis Data Firehose " +
+		Description: "Manages real-time AWS WAF log ingestion into Tinybird RawTree. Creates a Kinesis Data Firehose " +
 			"delivery stream with HTTP endpoint destination to stream WAF logs from a Web ACL to Rawtree, " +
 			"with S3 backup for failed deliveries.",
 		Attributes: map[string]schema.Attribute{
@@ -26,7 +26,7 @@ func resourceSchema() schema.Schema {
 			},
 			"table": schema.StringAttribute{
 				Required:    true,
-				Description: "The Rawtree table name to ingest WAF logs into. Will be auto-created on first insert.",
+				Description: "The RawTree table name to ingest WAF logs into. Will be auto-created on first insert.",
 			},
 			"web_acl_arn": schema.StringAttribute{
 				Required:    true,
@@ -79,7 +79,7 @@ func resourceSchema() schema.Schema {
 
 			"api_url": schema.StringAttribute{
 				Computed:    true,
-				Description: "The Rawtree API URL (from provider config).",
+				Description: "The RawTree API URL (from provider config).",
 			},
 			"api_key_hash": schema.StringAttribute{
 				Computed:    true,

@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_federation_issuer Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_federation_issuer Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
   Manages a workload federation issuer (an external OIDC identity provider).
 ---
 
 # rawtree_federation_issuer (Resource)
 
-Manages a workload federation issuer in the provider organization. An issuer is an external OIDC identity provider, such as GitHub Actions, whose tokens a [`rawtree_federation_rule`](federation_rule.md) can exchange for a RawTree token. Saving an issuer makes no requests to the provider.
+Manages a workload federation issuer in the provider organization. An issuer is an external OIDC identity provider, such as GitHub Actions, whose tokens a [`rawtree_federation_rule`](federation_rule.md) can exchange for a Tinybird RawTree token. Saving an issuer makes no requests to the provider.
 
 All arguments can be changed in place. Rules that reference the issuer must be deleted before the issuer; Terraform does this when the rule references `rawtree_federation_issuer.<name>.id`.
 

@@ -25,7 +25,7 @@ func resourceSchema() schema.Schema {
 		path.MatchRelative().AtParent().AtName("slack"),
 	)
 	return schema.Schema{
-		Description: "Manages a RawTree workflow: a SQL query that runs on a schedule (or manually) and delivers its rows to sinks.",
+		Description: "Manages a Tinybird RawTree workflow: a SQL query that runs on a schedule (or manually) and delivers its rows to sinks.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,

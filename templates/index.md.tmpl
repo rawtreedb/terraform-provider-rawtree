@@ -1,13 +1,13 @@
 ---
-page_title: "RawTree Provider"
+page_title: "Tinybird RawTree Provider"
 subcategory: ""
 description: |-
-  Manage RawTree databases, tables, API keys, workflows, clusters, connectors and identity, and ingest AWS data into RawTree.
+  Manage Tinybird RawTree databases, tables, API keys, workflows, clusters, connectors and identity, and ingest AWS data into RawTree.
 ---
 
-# RawTree Provider
+# Tinybird RawTree Provider
 
-Use the RawTree provider to manage [RawTree](https://rawtree.com) resources and to build AWS pipelines that ingest data into RawTree.
+Use the Tinybird RawTree provider to manage [RawTree](https://rawtree.com) resources and to build AWS pipelines that ingest data into RawTree.
 
 ## Credentials
 

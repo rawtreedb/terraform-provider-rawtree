@@ -1,6 +1,6 @@
-# Terraform Provider for RawTree
+# Terraform Provider for Tinybird RawTree
 
-Use this provider to manage [RawTree](https://rawtree.com) databases, tables, API keys, workflows, clusters, connectors and workload identity, and to build AWS pipelines that ingest data into RawTree.
+Use this provider to manage [Tinybird RawTree](https://rawtree.com) databases, tables, API keys, workflows, clusters, connectors and workload identity, and to build AWS pipelines that ingest data into RawTree.
 
 ## Resources
 
@@ -25,21 +25,21 @@ Use this provider to manage [RawTree](https://rawtree.com) databases, tables, AP
 
 ### WAF Ingestion (`rawtree_waf_ingestion`)
 
-- **Real-time streaming**: Stream AWS WAF logs directly to Rawtree via Kinesis Data Firehose
-- **Zero code**: No Lambda or Glue required — Firehose delivers to the Rawtree HTTP endpoint
+- **Real-time streaming**: Stream AWS WAF logs directly to RawTree via Kinesis Data Firehose
+- **Zero code**: No Lambda or Glue required — Firehose delivers to the RawTree HTTP endpoint
 - **S3 backup**: Failed deliveries are automatically backed up with configurable retention
 - **Configurable buffering**: Tune delivery latency vs. throughput with buffer size and interval settings
 
 ### CloudFront Ingestion (`rawtree_cloudfront_ingestion`)
 
-- **Real-time streaming**: Stream CloudFront access logs to Rawtree via Kinesis Data Stream and Firehose
+- **Real-time streaming**: Stream CloudFront access logs to RawTree via Kinesis Data Stream and Firehose
 - **Configurable fields**: Choose which CloudFront log fields to include (20 recommended fields by default)
 - **Sampling**: Control the percentage of requests that generate log records (1-100%)
 - **S3 backup**: Failed deliveries are automatically backed up with a 30-day lifecycle policy
 
 ### Supabase CDC Ingestion (`rawtree_supabase_cdc_ingestion`)
 
-- **Long-running CDC**: Run the Rawtree Supabase ETL worker as a single ECS Fargate service
+- **Long-running CDC**: Run the RawTree Supabase ETL worker as a single ECS Fargate service
 - **Managed runtime**: Creates ECS, IAM, CloudWatch Logs, and Secrets Manager resources
 - **Secret-aware**: Supports existing Secrets Manager ARNs for the Supabase database URL and CA certificate
 - **Configurable sizing**: Tune Fargate CPU and memory with validated combinations
@@ -247,7 +247,7 @@ go build -v ./...
 # Unit tests
 go test -v ./...
 
-# Acceptance tests (requires AWS + Rawtree credentials)
+# Acceptance tests (requires AWS + RawTree credentials)
 # See test/README.md for setup instructions
 TF_ACC=1 go test -v -timeout 30m ./internal/resources/waf_ingestion/
 TF_ACC=1 go test -v -timeout 30m ./internal/resources/cloudfront_ingestion/

@@ -61,7 +61,7 @@ func (r *TableResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 func resourceSchema() schema.Schema {
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a RawTree table. Columns are created from ingested data.",
+		Description: "Manages a Tinybird RawTree table. Columns are created from ingested data.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "`<database>/<table>`, or `<table>` when the database is not known.",

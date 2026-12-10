@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_database Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_database Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree database.
+  Manages a Tinybird RawTree database.
 ---
 
 # rawtree_database (Resource)
 
-Manages a RawTree database in the provider cluster. Every attribute forces a new database: changing one deletes the database and its tables, then creates a new one.
+Manages a Tinybird RawTree database in the provider cluster. Every attribute forces a new database: changing one deletes the database and its tables, then creates a new one.
 
 Create fails if a database with the same name already exists. Import it instead.
 

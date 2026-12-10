@@ -60,7 +60,7 @@ func resourceSchema() schema.Schema {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	replaceComputed := []planmodifier.String{stringplanmodifier.RequiresReplace(), stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a RawTree API key. Keys are immutable: any change creates a new key.",
+		Description: "Manages a Tinybird RawTree API key. Keys are immutable: any change creates a new key.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "API key UUID.",
