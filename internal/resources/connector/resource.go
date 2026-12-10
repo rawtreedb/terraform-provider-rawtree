@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
@@ -401,11 +402,10 @@ func recode(in, out any) {
 	_ = json.Unmarshal(b, out)
 }
 
-// requestDestinations builds the request destinations. On update, a destination
-// keeps the ID of the saved destination with the same database and table, else
-// of the saved destination at the same position. The API then updates it in
-// place and keeps its consumer group, instead of creating a new one.
-func requestDestinations(dests, saved []DestinationModel, creating bool) []destination {
+// matchSaved returns, for each destination, the index of the saved destination
+// whose ID it keeps, or -1: the one with the same database and table, else the
+// one at the same position.
+func matchSaved(dests, saved []Target) []int {
 	used := map[int]bool{}
 	match := make([]int, len(dests))
 	for j, d := range dests {
@@ -422,6 +422,96 @@ func requestDestinations(dests, saved []DestinationModel, creating bool) []desti
 			used[j], match[j] = true, j
 		}
 	}
+	return match
+}
+
+var _ resource.ResourceWithModifyPlan = &Resource[KafkaModel, *KafkaModel]{}
+
+// ModifyPlan keeps the computed values that an update does not change, so the
+// plan does not show them as "(known after apply)".
+func (r *Resource[M, P]) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state map[string]tftypes.Value
+	if req.Plan.Raw.As(&plan) != nil || req.State.Raw.As(&state) != nil {
+		return
+	}
+
+	// Only a change of the settings or of credentials_wo_version sends credentials to the API.
+	settingsChange := false
+	for k, v := range plan {
+		switch k {
+		case "destinations", "name", "status", "revision", "updated_at", "credentials_configured", "slot_owned":
+		default:
+			settingsChange = settingsChange || !v.Equal(state[k])
+		}
+	}
+	if !settingsChange {
+		for _, k := range []string{"credentials_configured", "slot_owned"} {
+			if v, ok := plan[k]; ok && !v.IsKnown() {
+				var saved types.Bool
+				resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(k), &saved)...)
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(k), saved)...)
+			}
+		}
+	}
+
+	var planned, saved types.List
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("destinations"), &planned)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("destinations"), &saved)...)
+	if resp.Diagnostics.HasError() || planned.IsUnknown() || planned.IsNull() || saved.IsNull() {
+		return
+	}
+	// ok is false when a database or table is not known yet: the match at apply can then differ.
+	targets := func(l types.List) (out []Target, ok bool) {
+		for _, e := range l.Elements() {
+			o, _ := e.(types.Object)
+			db, _ := o.Attributes()["database"].(types.String)
+			table, _ := o.Attributes()["table"].(types.String)
+			if o.IsUnknown() || db.IsUnknown() || table.IsUnknown() {
+				return nil, false
+			}
+			out = append(out, Target{Database: db, Table: table})
+		}
+		return out, true
+	}
+	dests, ok := targets(planned)
+	old, _ := targets(saved)
+	if !ok {
+		return
+	}
+	elems := planned.Elements()
+	for j, i := range matchSaved(dests, old) {
+		if i < 0 {
+			continue
+		}
+		o := elems[j].(types.Object)
+		attrs := maps.Clone(o.Attributes())
+		// Update sends these three values of the saved destination, and the API keeps them.
+		for _, k := range []string{"id", "group_id", "initial_load"} {
+			if v, ok := attrs[k]; ok && v.IsUnknown() {
+				attrs[k] = saved.Elements()[i].(types.Object).Attributes()[k]
+			}
+		}
+		elems[j] = types.ObjectValueMust(o.AttributeTypes(ctx), attrs)
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("destinations"), types.ListValueMust(planned.ElementType(ctx), elems))...)
+}
+
+// requestDestinations builds the request destinations. On update, a destination
+// keeps the ID of the saved destination with the same database and table, else
+// of the saved destination at the same position. The API then updates it in
+// place and keeps its consumer group, instead of creating a new one.
+func requestDestinations(dests, saved []DestinationModel, creating bool) []destination {
+	targets := func(in []DestinationModel) []Target {
+		out := make([]Target, len(in))
+		for i, d := range in {
+			out[i] = d.Target
+		}
+		return out
+	}
+	match := matchSaved(targets(dests), targets(saved))
 	out := make([]destination, 0, len(dests))
 	for j, d := range dests {
 		req := destination{
