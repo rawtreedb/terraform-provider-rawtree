@@ -6,6 +6,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
@@ -210,6 +211,12 @@ func resourceSchema() schema.Schema {
 				Optional:    true,
 				Computed:    true,
 				Description: "The RawTree database. Defaults to the provider database, else the API key's database (stored as an empty string).",
+				Validators:  []validator.String{stringvalidator.ConflictsWith(path.MatchRoot("project"))},
+			},
+			"project": schema.StringAttribute{
+				Optional:           true,
+				DeprecationMessage: "RawTree no longer has projects. A project became the database with the same name: use database.",
+				Description:        "Deprecated alias for database.",
 			},
 
 			"api_url": schema.StringAttribute{

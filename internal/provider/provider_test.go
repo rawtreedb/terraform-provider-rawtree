@@ -185,9 +185,9 @@ func TestLoadCLIConfig(t *testing.T) {
 	})
 }
 
-// State written before RawTree removed projects still has organization and
-// project. The same-version upgrade must drop them instead of failing.
-func TestUpgradeStateDropsOrganizationAndProject(t *testing.T) {
+// State written by provider v0.1.0 has organization and project. The
+// same-version upgrade must accept it: it drops organization and keeps project.
+func TestUpgradeStateFromV010(t *testing.T) {
 	server, err := providerserver.NewProtocol6WithError(New("test")())()
 	if err != nil {
 		t.Fatal(err)

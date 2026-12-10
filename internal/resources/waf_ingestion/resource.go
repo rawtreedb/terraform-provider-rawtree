@@ -68,7 +68,10 @@ func (r *WafIngestionResource) ModifyPlan(ctx context.Context, req resource.Modi
 	// Read database from config: the plan holds the prior state value when
 	// the attribute is not set, and the provider default may have changed.
 	var configDatabase types.String
+	var configProject types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("database"), &configDatabase)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("project"), &configProject)...)
+	configDatabase = util.DatabaseOrProject(configDatabase, configProject)
 	// A database that another resource sets in this apply is not known yet,
 	// and the endpoint URL depends on it.
 	plan.Database = types.StringUnknown()
@@ -120,7 +123,7 @@ func (r *WafIngestionResource) Create(ctx context.Context, req resource.CreateRe
 	bufferingSeconds := int32(plan.BufferingInterval.ValueInt64())
 	s3BackupMode := plan.S3BackupMode.ValueString()
 
-	database := r.client.DatabaseOr(plan.Database.ValueString())
+	database := r.client.DatabaseOr(util.DatabaseOrProject(plan.Database, plan.Project).ValueString())
 
 	// The API key selects the cluster: the same database and table in two clusters must not share AWS names.
 	resourceName := util.SanitizeResourceName(database+"-"+table, util.HashString(r.client.APIKey))
@@ -300,7 +303,7 @@ func (r *WafIngestionResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	database := r.client.DatabaseOr(plan.Database.ValueString())
+	database := r.client.DatabaseOr(util.DatabaseOrProject(plan.Database, plan.Project).ValueString())
 
 	table := plan.Table.ValueString()
 	endpointURL := r.client.TableURL(database, table, url.Values{"transform": {"firehose"}})

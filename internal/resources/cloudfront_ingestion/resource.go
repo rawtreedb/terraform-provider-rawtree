@@ -66,7 +66,10 @@ func (r *CloudfrontIngestionResource) ModifyPlan(ctx context.Context, req resour
 	// Read database from config: the plan holds the prior state value when
 	// the attribute is not set, and the provider default may have changed.
 	var configDatabase types.String
+	var configProject types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("database"), &configDatabase)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("project"), &configProject)...)
+	configDatabase = util.DatabaseOrProject(configDatabase, configProject)
 	fields, fieldDiags := extractFieldsFromList(ctx, plan.Fields)
 	resp.Diagnostics.Append(fieldDiags...)
 	if resp.Diagnostics.HasError() {
@@ -131,7 +134,7 @@ func (r *CloudfrontIngestionResource) Create(ctx context.Context, req resource.C
 		return
 	}
 
-	database := r.client.DatabaseOr(plan.Database.ValueString())
+	database := r.client.DatabaseOr(util.DatabaseOrProject(plan.Database, plan.Project).ValueString())
 
 	// The API key selects the cluster: the same database and table in two clusters must not share AWS names.
 	resourceName := util.SanitizeResourceName(database+"-"+table, util.HashString(r.client.APIKey))
@@ -354,7 +357,7 @@ func (r *CloudfrontIngestionResource) Update(ctx context.Context, req resource.U
 		return
 	}
 
-	database := r.client.DatabaseOr(plan.Database.ValueString())
+	database := r.client.DatabaseOr(util.DatabaseOrProject(plan.Database, plan.Project).ValueString())
 
 	table := plan.Table.ValueString()
 	fields, fieldDiags := extractFieldsFromList(ctx, plan.Fields)

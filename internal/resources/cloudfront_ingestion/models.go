@@ -23,6 +23,8 @@ type CloudfrontIngestionModel struct {
 	APIURL     types.String `tfsdk:"api_url"`
 	APIKeyHash types.String `tfsdk:"api_key_hash"`
 	Database   types.String `tfsdk:"database"`
+	// Project is the deprecated alias for Database, kept for v0.1.0 configurations.
+	Project types.String `tfsdk:"project"`
 
 	// Full Firehose HTTP endpoint URL.
 	EndpointURL types.String `tfsdk:"endpoint_url"`

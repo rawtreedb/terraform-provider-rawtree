@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var nonAlphanumericHyphen = regexp.MustCompile(`[^a-z0-9-]`)
@@ -50,4 +52,13 @@ func ExtractBaseURL(endpointURL string) string {
 		return endpointURL[:idx]
 	}
 	return endpointURL
+}
+
+// DatabaseOrProject returns database, else the deprecated project alias. A
+// project of provider v0.1.0 became the database with the same name.
+func DatabaseOrProject(database, project types.String) types.String {
+	if !project.IsNull() && (database.IsNull() || database.IsUnknown()) {
+		return project
+	}
+	return database
 }

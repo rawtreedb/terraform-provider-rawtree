@@ -25,6 +25,7 @@ func testSchemaType() tftypes.Object {
 			"api_url":                      tftypes.String,
 			"api_key_hash":                 tftypes.String,
 			"database":                     tftypes.String,
+			"project":                      tftypes.String,
 			"endpoint_url":                 tftypes.String,
 			"firehose_arn":                 tftypes.String,
 			"firehose_name":                tftypes.String,
@@ -47,6 +48,7 @@ func testValues(apiURL, apiKeyHash string, database *string, endpointURL string)
 		"api_url":                      tftypes.NewValue(tftypes.String, apiURL),
 		"api_key_hash":                 tftypes.NewValue(tftypes.String, apiKeyHash),
 		"database":                     tftypes.NewValue(tftypes.String, database),
+		"project":                      tftypes.NewValue(tftypes.String, nil),
 		"endpoint_url":                 tftypes.NewValue(tftypes.String, endpointURL),
 		"firehose_arn":                 tftypes.NewValue(tftypes.String, "arn:aws:firehose:us-east-1:123456789012:deliverystream/test"),
 		"firehose_name":                tftypes.NewValue(tftypes.String, "aws-waf-logs-rawtree-test"),
@@ -70,6 +72,7 @@ func TestModifyPlanDrift(t *testing.T) {
 		providerDB     string
 		state          tftypes.Value
 		configDB       *string
+		configProject  *string
 		wantEndpoint   string
 		wantDatabase   string
 		wantAPIKeyHash string
@@ -123,6 +126,17 @@ func TestModifyPlanDrift(t *testing.T) {
 			state:        testValues("https://api.us-east-1.aws.rawtree.com", util.HashString("k"), nil, "https://api.us-east-1.aws.rawtree.com/v1/acme/prod/tables/waf_logs?transform=firehose"),
 			wantEndpoint: endpoint(url, "transform=firehose"),
 		},
+		{
+			// A v0.1.0 configuration sets project: it is the database with the same name.
+			name:          "project is an alias for database",
+			providerURL:   url,
+			providerKey:   "k",
+			providerDB:    "analytics",
+			configProject: ptr("prod"),
+			state:         testValues("https://api.us-east-1.aws.rawtree.com", util.HashString("k"), nil, "https://api.us-east-1.aws.rawtree.com/v1/acme/prod/tables/waf_logs?transform=firehose"),
+			wantEndpoint:  endpoint(url, "database=prod&transform=firehose"),
+			wantDatabase:  "prod",
+		},
 	}
 
 	for _, tt := range tests {
@@ -132,6 +146,12 @@ func TestModifyPlanDrift(t *testing.T) {
 			s := resourceSchema()
 			// Config only matters for database; other values are ignored by ModifyPlan.
 			config := testValues(url, "", tt.configDB, "")
+			if tt.configProject != nil {
+				var attrs map[string]tftypes.Value
+				_ = config.As(&attrs)
+				attrs["project"] = tftypes.NewValue(tftypes.String, *tt.configProject)
+				config = tftypes.NewValue(testSchemaType(), attrs)
+			}
 			req := resource.ModifyPlanRequest{
 				State:  tfsdk.State{Schema: s, Raw: tt.state},
 				Plan:   tfsdk.Plan{Schema: s, Raw: tt.state},

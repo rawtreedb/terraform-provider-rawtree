@@ -64,6 +64,7 @@ resource "rawtree_waf_ingestion" "waf_logs" {
 ### Optional
 
 - `database` (String) - The RawTree database. Defaults to the provider `database`, else the API key's database. Changing it updates the pipeline in place.
+- `project` (String, Deprecated) - Alias for `database`, for configurations written for provider 0.1. A project became the database with the same name. Conflicts with `database`.
 - `buffering_size` (Number) - Firehose buffer size in MB before delivery. Valid range: 1-64. Default: `5`.
 - `buffering_interval` (Number) - Firehose buffer interval in seconds before delivery. Valid range: 60-900. Default: `300`.
 - `s3_backup_mode` (String) - S3 backup mode. One of: `FailedDataOnly`, `AllData`. Default: `FailedDataOnly`.

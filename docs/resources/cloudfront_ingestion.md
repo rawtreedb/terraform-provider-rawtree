@@ -79,6 +79,7 @@ resource "rawtree_cloudfront_ingestion" "logs" {
 - `buffering_interval` (Number) - Firehose buffer interval in seconds before delivery. Valid range: 60-900. Default: `300`.
 - `s3_backup_mode` (String) - S3 backup mode. Valid values: `FailedDataOnly`, `AllData`. Default: `FailedDataOnly`.
 - `database` (String) - The RawTree database. Defaults to the provider `database`, else the API key's database. Changing it updates the pipeline in place.
+- `project` (String, Deprecated) - Alias for `database`, for configurations written for provider 0.1. A project became the database with the same name. Conflicts with `database`.
 
 ### Read-Only
 
