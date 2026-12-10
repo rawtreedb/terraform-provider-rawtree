@@ -175,12 +175,12 @@ func resourceSchema() schema.Schema {
 			"organization": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "The RawTree organization. Defaults to the provider-level organization.",
+				Description: "Part of the names of the AWS resources. The worker does not read it. Defaults to the provider-level organization.",
 			},
 			"project": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "The RawTree project. Defaults to the provider-level project.",
+				Description: "Part of the names of the AWS resources. The worker does not read it: the API key selects the database. Defaults to the provider-level project.",
 			},
 			"api_url": schema.StringAttribute{
 				Computed:    true,

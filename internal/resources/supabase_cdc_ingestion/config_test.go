@@ -157,8 +157,6 @@ func TestBuildContainerDefinition(t *testing.T) {
 	}
 	for k, want := range map[string]string{
 		"RAWTREE_API_URL":      "https://api.example.com",
-		"RAWTREE_ORG":          "org",
-		"RAWTREE_PROJECT":      "project",
 		"POSTGRES_PUBLICATION": "rawtree_publication",
 		"PIPELINE_ID":          "7",
 		"EXTRA":                "value",

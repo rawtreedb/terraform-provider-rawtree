@@ -35,8 +35,8 @@ type RawtreeClient struct {
 	Organization string
 	Cluster      string
 	Database     string
-	// Project is only used by rawtree_supabase_cdc_ingestion, which passes it
-	// to the supabase-etl worker image unchanged.
+	// Project is only used by rawtree_supabase_cdc_ingestion, in the names of
+	// its AWS resources.
 	Project string
 	// SDK has the generated operations with the API key, for resources that
 	// move to typed calls. UserSDK is the same with the access token.
