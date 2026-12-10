@@ -110,8 +110,8 @@ func (p *RawtreeProvider) Schema(_ context.Context, _ provider.SchemaRequest, re
 			},
 			"project": schema.StringAttribute{
 				Optional:           true,
-				DeprecationMessage: "RawTree no longer has projects. Only rawtree_supabase_cdc_ingestion reads this value.",
-				Description:        "Deprecated. Only passed to the rawtree_supabase_cdc_ingestion worker. Can also be set via RAWTREE_PROJECT.",
+				DeprecationMessage: "RawTree no longer has projects. Only rawtree_supabase_cdc_ingestion reads this value, for the names of its AWS resources.",
+				Description:        "Deprecated. Only used in the names of the rawtree_supabase_cdc_ingestion AWS resources. Can also be set via RAWTREE_PROJECT.",
 			},
 		},
 	}

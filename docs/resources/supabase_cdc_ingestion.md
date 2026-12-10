@@ -7,7 +7,7 @@ description: |-
 
 # rawtree_supabase_cdc_ingestion (Resource)
 
-Manages Supabase Postgres CDC ingestion into Tinybird RawTree using a single ECS Fargate service. The worker runs the RawTree Supabase ETL container, connects to the Supabase direct Postgres endpoint, consumes a logical replication publication, and writes CDC events to RawTree tables.
+Manages Supabase Postgres CDC ingestion into Tinybird RawTree using a single ECS Fargate service. The worker runs the RawTree Supabase ETL container, connects to the Supabase direct Postgres endpoint, consumes a logical replication publication, and writes CDC events to RawTree tables. The tables are in the database of the provider API key: the resource has no database attribute.
 
 ## How It Works
 
@@ -81,8 +81,8 @@ Exactly one of the following is required:
 - `initialization_command` (List of String) - Command for the optional one-off initialization task. Default: `["init"]`.
 - `worker_command` (List of String) - Command for the long-running worker container. Default: `["run"]`.
 - `environment` (Map of String) - Additional non-sensitive environment variables passed to both init and worker containers.
-- `organization` (String) - The RawTree organization. Defaults to the provider-level organization.
-- `project` (String) - The RawTree project. Defaults to the provider-level project.
+- `organization` (String) - Part of the names of the AWS resources. The worker does not read it. Defaults to the provider-level organization.
+- `project` (String) - Part of the names of the AWS resources. The worker does not read it: the API key selects the database. Defaults to the provider-level project.
 
 ### Read-Only
 

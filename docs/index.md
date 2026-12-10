@@ -82,7 +82,7 @@ variable "rawtree_access_token" {
 - `organization` (String) - Organization name. Used with `access_token`. Can also be set via `RAWTREE_ORG`.
 - `cluster` (String) - Cluster name or ID. Used with `access_token` for cluster-scoped resources. Can also be set via `RAWTREE_CLUSTER`.
 - `database` (String) - Default database for tables, workflows and ingestion. Defaults to the API key's database. Can also be set via `RAWTREE_DATABASE`.
-- `project` (String, Deprecated) - RawTree no longer has projects. Only `rawtree_supabase_cdc_ingestion` reads this value. Can also be set via `RAWTREE_PROJECT`.
+- `project` (String, Deprecated) - RawTree no longer has projects. Only `rawtree_supabase_cdc_ingestion` reads this value, for the names of its AWS resources. Can also be set via `RAWTREE_PROJECT`.
 
 ## Upgrade from 0.1
 

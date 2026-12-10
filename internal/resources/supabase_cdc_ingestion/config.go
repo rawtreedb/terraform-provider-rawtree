@@ -176,8 +176,6 @@ func namesFor(resourceName string) ecsNames {
 func buildContainerDefinition(cfg resolvedConfig, names ecsNames, refs ecsSecretRefs, command []string) ecstypes.ContainerDefinition {
 	env := []ecstypes.KeyValuePair{
 		{Name: strptr("RAWTREE_API_URL"), Value: strptr(cfg.APIURL)},
-		{Name: strptr("RAWTREE_ORG"), Value: strptr(cfg.Organization)},
-		{Name: strptr("RAWTREE_PROJECT"), Value: strptr(cfg.Project)},
 		{Name: strptr("POSTGRES_PUBLICATION"), Value: strptr(cfg.Publication)},
 		{Name: strptr("PIPELINE_ID"), Value: strptr(cfg.PipelineID)},
 	}
