@@ -7,6 +7,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 )
 
 type NatsModel struct {
@@ -133,7 +135,7 @@ func (m *NatsModel) secrets(s map[string]any) {
 	}
 }
 
-func (m *NatsModel) read(r remote, _ *connectorItem) {
+func (m *NatsModel) read(r remote, _ *rawtree.ConnectorItem) {
 	m.Servers = r.str(m.Servers, "servers")
 	if s, ok := r.sub("auth", m.Auth != nil); ok {
 		// The API returns the strategy with its user or NKey. Read both, so that a change of the strategy shows.

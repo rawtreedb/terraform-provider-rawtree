@@ -6,6 +6,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
+	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
 
 type PostgresModel struct {
@@ -113,7 +116,7 @@ func (m *PostgresModel) secrets(s map[string]any) {
 	put(s, "password", m.Password)
 }
 
-func (m *PostgresModel) read(r remote, item *connectorItem) {
+func (m *PostgresModel) read(r remote, item *rawtree.ConnectorItem) {
 	// The API trims and lowercases the host: keep the configured spelling when only that differs.
 	if host := r.str(m.Host, "host"); strings.ToLower(strings.TrimSpace(m.Host.ValueString())) != host.ValueString() {
 		m.Host = host
@@ -133,5 +136,5 @@ func (m *PostgresModel) read(r remote, item *connectorItem) {
 		m.TLS = nil
 	}
 	m.Batch = r.batch(m.Batch)
-	m.SlotOwned = types.BoolPointerValue(item.SlotOwned)
+	m.SlotOwned = types.BoolPointerValue(client.Value(item.SlotOwned))
 }

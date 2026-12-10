@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -127,8 +126,15 @@ func TestAccClusterRoutingReadOnly(t *testing.T) {
 	// A nil deployment is the default deployment.
 	t.Logf("cluster %s is on deployment %+v", cluster, dep)
 
-	var rules any
-	if err := c.InCluster(ctx, cluster, http.MethodGet, "/v1/federation-rules", nil, nil, &rules); err != nil {
+	sdk, route, err := c.ClusterClient(ctx, cluster)
+	if err != nil {
+		t.Fatalf("regional client for cluster %s: %v", cluster, err)
+	}
+	lr, err := sdk.FederationRulesListWithResponse(ctx, nil, route)
+	if err == nil {
+		_, err = client.Result("list federation rules", lr.StatusCode(), lr.Body, lr.JSON200)
+	}
+	if err != nil {
 		t.Fatalf("list of federation rules in cluster %s: %v", cluster, err)
 	}
 }

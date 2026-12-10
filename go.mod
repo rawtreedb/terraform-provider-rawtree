@@ -22,7 +22,7 @@ require (
 	github.com/hashicorp/terraform-plugin-testing v1.15.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/oapi-codegen/nullable v1.2.0
-	github.com/rawtreedb/rawtree-sdk-go v0.2.0
+	github.com/rawtreedb/rawtree-sdk-go v0.3.0
 )
 
 require (

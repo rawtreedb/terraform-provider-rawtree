@@ -3,10 +3,10 @@ package federation_issuer
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"net/url"
 	"regexp"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -16,6 +16,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
@@ -43,29 +45,6 @@ type FederationIssuerModel struct {
 	JwksURL        types.String `tfsdk:"jwks_url"`
 	CreatedAt      types.String `tfsdk:"created_at"`
 	UpdatedAt      types.String `tfsdk:"updated_at"`
-}
-
-// issuerConfiguration is the create and replace body (IssuerConfiguration).
-// PUT replaces the whole configuration, so nulls are sent explicitly.
-type issuerConfiguration struct {
-	Name        string  `json:"name"`
-	Description *string `json:"description"`
-	IssuerURL   string  `json:"issuer_url"`
-	JwksSource  string  `json:"jwks_source"`
-	JwksURL     *string `json:"jwks_url"`
-}
-
-// issuer is the API representation (WorkloadFederationIssuer).
-type issuer struct {
-	ID             string  `json:"id"`
-	OrganizationID string  `json:"organization_id"`
-	Name           string  `json:"name"`
-	Description    *string `json:"description"`
-	IssuerURL      string  `json:"issuer_url"`
-	JwksSource     string  `json:"jwks_source"`
-	JwksURL        *string `json:"jwks_url"`
-	CreatedAt      string  `json:"created_at"`
-	UpdatedAt      string  `json:"updated_at"`
 }
 
 func NewResource() resource.Resource {
@@ -168,21 +147,31 @@ func (r *FederationIssuerResource) Configure(_ context.Context, req resource.Con
 	r.client = c
 }
 
-// itemPath prefers the organization stored in state, so a changed provider
+// target returns the SDK client, the organization ID and the issuer ID. It
+// prefers the organization stored in state, so a changed provider
 // organization does not point Read or Delete at another organization.
-func (r *FederationIssuerResource) itemPath(ctx context.Context, m FederationIssuerModel) (string, error) {
-	orgID := m.OrganizationID.ValueString()
-	if orgID == "" {
-		var err error
-		if orgID, err = r.client.OrganizationID(ctx); err != nil {
-			return "", err
+func (r *FederationIssuerResource) target(ctx context.Context, m FederationIssuerModel) (*rawtree.Client, uuid.UUID, uuid.UUID, error) {
+	sdk, err := r.client.User()
+	if err != nil {
+		return nil, uuid.Nil, uuid.Nil, err
+	}
+	org := m.OrganizationID.ValueString()
+	if org == "" {
+		if org, err = r.client.OrganizationID(ctx); err != nil {
+			return nil, uuid.Nil, uuid.Nil, err
 		}
 	}
-	p := fmt.Sprintf("/v1/organizations/%s/federation-issuers", url.PathEscape(orgID))
-	if id := m.ID.ValueString(); id != "" {
-		p += "/" + url.PathEscape(id)
+	orgID, err := uuid.Parse(org)
+	if err != nil {
+		return nil, uuid.Nil, uuid.Nil, err
 	}
-	return p, nil
+	var id uuid.UUID
+	if v := m.ID.ValueString(); v != "" {
+		if id, err = uuid.Parse(v); err != nil {
+			return nil, uuid.Nil, uuid.Nil, fmt.Errorf("issuer ID %q is not a UUID", v)
+		}
+	}
+	return sdk, orgID, id, nil
 }
 
 func (r *FederationIssuerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -191,19 +180,21 @@ func (r *FederationIssuerResource) Create(ctx context.Context, req resource.Crea
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.ID = types.StringNull()
-	plan.OrganizationID = types.StringNull()
-	p, err := r.itemPath(ctx, plan)
+	sdk, orgID, _, err := r.target(ctx, FederationIssuerModel{})
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving organization", err.Error())
 		return
 	}
-	var out issuer
-	if err := r.client.Global(ctx, http.MethodPost, p, nil, toConfiguration(plan), &out); err != nil {
+	var out *rawtree.WorkloadFederationIssuer
+	cr, err := sdk.OrganizationsFederationIssuersCreateWithResponse(ctx, orgID, toConfiguration(plan))
+	if err == nil {
+		out, err = client.Result("create federation issuer", cr.StatusCode(), cr.Body, cr.JSON200)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error creating federation issuer", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(out))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*out))...)
 }
 
 func (r *FederationIssuerResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -212,13 +203,17 @@ func (r *FederationIssuerResource) Read(ctx context.Context, req resource.ReadRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	p, err := r.itemPath(ctx, state)
+	sdk, orgID, id, err := r.target(ctx, state)
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving organization", err.Error())
 		return
 	}
-	var out issuer
-	if err := r.client.Global(ctx, http.MethodGet, p, nil, nil, &out); err != nil {
+	var out *rawtree.WorkloadFederationIssuer
+	gr, err := sdk.OrganizationsFederationIssuersGetWithResponse(ctx, orgID, id)
+	if err == nil {
+		out, err = client.Result("read federation issuer", gr.StatusCode(), gr.Body, gr.JSON200)
+	}
+	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)
 			return
@@ -226,7 +221,7 @@ func (r *FederationIssuerResource) Read(ctx context.Context, req resource.ReadRe
 		resp.Diagnostics.AddError("Error reading federation issuer", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(out))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*out))...)
 }
 
 func (r *FederationIssuerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -236,17 +231,21 @@ func (r *FederationIssuerResource) Update(ctx context.Context, req resource.Upda
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	p, err := r.itemPath(ctx, state)
+	sdk, orgID, id, err := r.target(ctx, state)
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving organization", err.Error())
 		return
 	}
-	var out issuer
-	if err := r.client.Global(ctx, http.MethodPut, p, nil, toConfiguration(plan), &out); err != nil {
+	var out *rawtree.WorkloadFederationIssuer
+	ur, err := sdk.OrganizationsFederationIssuersReplaceWithResponse(ctx, orgID, id, toConfiguration(plan))
+	if err == nil {
+		out, err = client.Result("update federation issuer", ur.StatusCode(), ur.Body, ur.JSON200)
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Error updating federation issuer", err.Error())
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(out))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*out))...)
 }
 
 func (r *FederationIssuerResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -255,13 +254,14 @@ func (r *FederationIssuerResource) Delete(ctx context.Context, req resource.Dele
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	p, err := r.itemPath(ctx, state)
+	sdk, orgID, id, err := r.target(ctx, state)
 	if err != nil {
 		resp.Diagnostics.AddError("Error resolving organization", err.Error())
 		return
 	}
 	// Rules that reference the issuer must be deleted first.
-	if err := r.client.Global(ctx, http.MethodDelete, p, nil, nil, nil); err != nil && !client.IsNotFound(err) {
+	dr, err := sdk.OrganizationsFederationIssuersDelete(ctx, orgID, id)
+	if err := client.Discard("delete federation issuer", dr, err); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Error deleting federation issuer", err.Error())
 	}
 }
@@ -270,26 +270,29 @@ func (r *FederationIssuerResource) ImportState(ctx context.Context, req resource
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-func toConfiguration(m FederationIssuerModel) issuerConfiguration {
-	return issuerConfiguration{
+// toConfiguration builds the create and replace body. PUT replaces the whole
+// configuration, so unset optional fields are sent as null.
+func toConfiguration(m FederationIssuerModel) rawtree.IssuerConfiguration {
+	source := rawtree.JwksSource(m.JwksSource.ValueString())
+	return rawtree.IssuerConfiguration{
 		Name:        m.Name.ValueString(),
-		Description: m.Description.ValueStringPointer(),
-		IssuerURL:   m.IssuerURL.ValueString(),
-		JwksSource:  m.JwksSource.ValueString(),
-		JwksURL:     m.JwksURL.ValueStringPointer(),
+		Description: client.Null(m.Description.ValueStringPointer()),
+		IssuerUrl:   m.IssuerURL.ValueString(),
+		JwksSource:  &source,
+		JwksUrl:     client.Null(m.JwksURL.ValueStringPointer()),
 	}
 }
 
-func toModel(i issuer) FederationIssuerModel {
+func toModel(i rawtree.WorkloadFederationIssuer) FederationIssuerModel {
 	return FederationIssuerModel{
-		ID:             types.StringValue(i.ID),
-		OrganizationID: types.StringValue(i.OrganizationID),
+		ID:             types.StringValue(i.Id.String()),
+		OrganizationID: types.StringValue(i.OrganizationId.String()),
 		Name:           types.StringValue(i.Name),
-		Description:    types.StringPointerValue(i.Description),
-		IssuerURL:      types.StringValue(i.IssuerURL),
-		JwksSource:     types.StringValue(i.JwksSource),
-		JwksURL:        types.StringPointerValue(i.JwksURL),
-		CreatedAt:      types.StringValue(i.CreatedAt),
-		UpdatedAt:      types.StringValue(i.UpdatedAt),
+		Description:    types.StringPointerValue(client.Value(i.Description)),
+		IssuerURL:      types.StringValue(i.IssuerUrl),
+		JwksSource:     types.StringValue(string(i.JwksSource)),
+		JwksURL:        types.StringPointerValue(client.Value(i.JwksUrl)),
+		CreatedAt:      types.StringValue(i.CreatedAt.Format(time.RFC3339Nano)),
+		UpdatedAt:      types.StringValue(i.UpdatedAt.Format(time.RFC3339Nano)),
 	}
 }

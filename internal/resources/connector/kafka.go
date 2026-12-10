@@ -6,6 +6,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/rawtreedb/rawtree-sdk-go"
 )
 
 type KafkaModel struct {
@@ -145,7 +147,7 @@ func (m *KafkaModel) secrets(s map[string]any) {
 	}
 }
 
-func (m *KafkaModel) read(r remote, _ *connectorItem) {
+func (m *KafkaModel) read(r remote, _ *rawtree.ConnectorItem) {
 	m.BootstrapServers = r.str(m.BootstrapServers, "bootstrap_servers")
 	m.AutoOffsetReset = r.str(m.AutoOffsetReset, "auto_offset_reset")
 	if s, ok := r.sub("tls", m.TLS != nil); ok {
