@@ -91,6 +91,8 @@ make testacc
 
 See `test/README.md` for per-resource setup details.
 
+The [Acceptance](.github/workflows/acceptance.yml) workflow runs `TestAccCoreResources` and `TestAccDatabaseDoesNotAdoptExisting` every night against a dev cluster. It needs the repository secret `ACC_RAWTREE_API_KEY` (an `rt_` key for that cluster) and the variable `ACC_RAWTREE_API_URL`. Run it by hand from the Actions tab before a release. The ingestion and access-token tests do not run in CI: they need AWS credentials or a user session token.
+
 ### Code Style
 
 - Follow standard Go conventions (`gofmt`, `go vet`)

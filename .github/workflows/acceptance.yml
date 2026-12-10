@@ -1,0 +1,41 @@
+name: Acceptance
+
+# Runs the acceptance tests that need only an API key against a dev cluster.
+# They create and delete a database, a table, an API key and a workflow.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance
+  cancel-in-progress: false
+
+jobs:
+  core:
+    name: Core resources
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TF_ACC: "1"
+      RAWTREE_API_KEY: ${{ secrets.ACC_RAWTREE_API_KEY }}
+      RAWTREE_API_URL: ${{ vars.ACC_RAWTREE_API_URL }}
+    steps:
+      - name: Check configuration
+        run: |
+          if [ -z "$RAWTREE_API_KEY" ] || [ -z "$RAWTREE_API_URL" ]; then
+            echo "::error::Set the secret ACC_RAWTREE_API_KEY and the variable ACC_RAWTREE_API_URL."
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - run: go test ./internal/provider -run 'TestAccCoreResources|TestAccDatabaseDoesNotAdoptExisting' -v -timeout 25m
