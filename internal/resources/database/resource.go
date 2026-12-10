@@ -59,7 +59,7 @@ func resourceSchema() schema.Schema {
 	// The path defaults to "" on the API side; Computed keeps what the API stores.
 	replaceComputed := []planmodifier.String{stringplanmodifier.RequiresReplace(), stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a RawTree database.",
+		Description: "Manages a Tinybird RawTree database.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Database name.",

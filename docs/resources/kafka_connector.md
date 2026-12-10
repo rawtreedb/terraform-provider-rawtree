@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_kafka_connector Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_kafka_connector Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree connector that streams Kafka topics into RawTree tables.
+  Manages a Tinybird RawTree connector that streams Kafka topics into RawTree tables.
 ---
 
 # rawtree_kafka_connector (Resource)
 
-Manages a Kafka connector in a cluster. The connector reads Kafka topics and writes each set of topics into a RawTree table (a destination).
+Manages a Kafka connector in a cluster. The connector reads Kafka topics and writes each set of topics into a Tinybird RawTree table (a destination).
 
 Secrets go in write-only attributes (`_wo`). Terraform never stores them in state or plan files. Because Terraform cannot see a change of a write-only value, change `credentials_wo_version` to send new values. Write-only attributes need Terraform 1.11 or later.
 

@@ -1,8 +1,8 @@
 ---
-page_title: "rawtree_service_account Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_service_account Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree service account in the provider organization.
+  Manages a Tinybird RawTree service account in the provider organization.
 ---
 
 # rawtree_service_account (Resource)
@@ -11,7 +11,7 @@ Manages a service account in the provider organization. A service account is a n
 
 The API has no update endpoint, so changing any argument replaces the service account (and gives it a new `id`).
 
-~> **A replacement deletes dependent objects.** When RawTree deletes a service account, it also deletes the federation rules and API keys that use it as principal. Terraform creates the rules again with new IDs, so each workload that holds the old `federation_rule_id` stops working.
+~> **A replacement deletes dependent objects.** When Tinybird RawTree deletes a service account, it also deletes the federation rules and API keys that use it as principal. Terraform creates the rules again with new IDs, so each workload that holds the old `federation_rule_id` stops working.
 
 Requires the provider `access_token` and `organization`, and organization administrator rights. API keys (`rt_...`) cannot manage service accounts. The API accepts only a first-party session token for the deletion: with an OAuth access token, `terraform destroy` and each change that replaces the service account fail with 401.
 

@@ -1,13 +1,13 @@
 ---
-page_title: "rawtree_table Resource - Rawtree"
-subcategory: ""
+page_title: "rawtree_table Resource - Tinybird RawTree"
+subcategory: "Tinybird RawTree"
 description: |-
-  Manages a RawTree table.
+  Manages a Tinybird RawTree table.
 ---
 
 # rawtree_table (Resource)
 
-Manages a RawTree table. Columns are not declared: the table creates them from the ingested data. The sorting key, TTL, settings and `replacing_enable` are updated in place, one API request for each changed field. A TTL can be changed but not removed: the API has no operation that removes it.
+Manages a Tinybird RawTree table. Columns are not declared: the table creates them from the ingested data. The sorting key, TTL, settings and `replacing_enable` are updated in place, one API request for each changed field. A TTL can be changed but not removed: the API has no operation that removes it.
 
 ## Example Usage
 

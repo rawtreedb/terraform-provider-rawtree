@@ -92,7 +92,7 @@ func resourceSchema() schema.Schema {
 	replaceKeep := []planmodifier.String{stringplanmodifier.RequiresReplace(), stringplanmodifier.UseStateForUnknown()}
 	sizeValidators := []validator.String{stringvalidator.RegexMatches(sizePattern, "must be CPU_CORES:MEMORY_GIB, for example 2:8")}
 	return schema.Schema{
-		Description: "Manages a dedicated RawTree cluster in the provider organization. Creation waits until the cluster is ready (up to 30 minutes). Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
+		Description: "Manages a dedicated Tinybird RawTree cluster in the provider organization. Creation waits until the cluster is ready (up to 30 minutes). Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Cluster ID.",

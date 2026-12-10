@@ -77,7 +77,7 @@ func (p *RawtreeProvider) Metadata(_ context.Context, _ provider.MetadataRequest
 
 func (p *RawtreeProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "The RawTree provider manages RawTree databases, tables, API keys, workflows, clusters, connectors, " +
+		Description: "The Tinybird RawTree provider manages RawTree databases, tables, API keys, workflows, clusters, connectors, " +
 			"service accounts and workload federation, and builds AWS pipelines that ingest S3, WAF, CloudFront and Supabase data into RawTree.",
 		Attributes: map[string]schema.Attribute{
 			"api_key": schema.StringAttribute{
