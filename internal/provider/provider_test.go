@@ -45,6 +45,11 @@ func TestProviderHasResources(t *testing.T) {
 			t.Errorf("expected %s resource to be registered", name)
 		}
 	}
+	for _, name := range []string{"rawtree_database", "rawtree_workflow"} {
+		if _, ok := resp.ListResourceSchemas[name]; !ok {
+			t.Errorf("expected %s list resource to be registered", name)
+		}
+	}
 	for _, d := range resp.Diagnostics {
 		t.Errorf("schema diagnostic: %s: %s", d.Summary, d.Detail)
 	}
