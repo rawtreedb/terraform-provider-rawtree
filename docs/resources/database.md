@@ -62,3 +62,5 @@ terraform import rawtree_database.analytics analytics
 ```
 
 The API does not return `s3_storage.role_arn`, so it is empty after import. Setting it in the configuration then updates the state without replacing the database.
+
+To import many databases in one step, use [`terraform query`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/list-resources/database). It writes the `resource` and `import` blocks.
