@@ -536,3 +536,47 @@ func TestSamePostgresTables(t *testing.T) {
 		t.Error("the API form of a configured list must match, and a different table must not")
 	}
 }
+
+func TestModifyPlanKeepsValuesThatAnUpdateDoesNotChange(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness[PostgresModel](t, NewPostgresResource(), "http://unused.invalid")
+	// What Terraform plans when the list changes: every computed value is unknown.
+	plan := postgresSaved()
+	plan.Name = types.StringValue("renamed")
+	plan.Revision, plan.UpdatedAt = types.Int64Unknown(), types.StringUnknown()
+	plan.CredentialsConfigured, plan.SlotOwned = types.BoolUnknown(), types.BoolUnknown()
+	plan.Destinations = []PostgresDestination{
+		{Target: target("", "shop", "customers"), Tables: []types.String{types.StringValue("customers")}, InitialLoad: types.BoolUnknown()},
+		{Target: target("", "shop", "orders"), Tables: []types.String{types.StringValue("Orders")}, InitialLoad: types.BoolUnknown()},
+	}
+	run := func(plan PostgresModel) PostgresModel {
+		t.Helper()
+		resp := fwresource.ModifyPlanResponse{Plan: tfsdk.Plan(h.state(plan))}
+		h.r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{Plan: resp.Plan, State: h.state(postgresSaved())}, &resp)
+		if resp.Diagnostics.HasError() {
+			t.Fatal(resp.Diagnostics)
+		}
+		return h.model(tfsdk.State(resp.Plan))
+	}
+
+	got := run(plan)
+	// The saved destination moved to the second position and keeps its values.
+	if d := got.Destinations[1]; d.ID.ValueString() != "dest-1" || !d.InitialLoad.ValueBool() {
+		t.Errorf("saved destination: %+v", d)
+	}
+	if d := got.Destinations[0]; !d.ID.IsUnknown() || !d.InitialLoad.IsUnknown() {
+		t.Errorf("new destination: %+v", d)
+	}
+	if !got.CredentialsConfigured.ValueBool() || !got.SlotOwned.ValueBool() {
+		t.Errorf("credentials_configured %s, slot_owned %s", got.CredentialsConfigured, got.SlotOwned)
+	}
+	if !got.Revision.IsUnknown() || !got.UpdatedAt.IsUnknown() {
+		t.Error("revision and updated_at change in each update: they must stay unknown")
+	}
+
+	// A settings change can send other credentials.
+	plan.Host = types.StringValue("other.example.com")
+	if got := run(plan); !got.CredentialsConfigured.IsUnknown() || !got.SlotOwned.IsUnknown() {
+		t.Errorf("after a settings change: credentials_configured %s, slot_owned %s", got.CredentialsConfigured, got.SlotOwned)
+	}
+}
