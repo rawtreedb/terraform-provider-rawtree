@@ -300,49 +300,6 @@ func TestUpdateRenameOnlySendsName(t *testing.T) {
 	}
 }
 
-func TestUpdateSettingsResendsPasswordAndKeepsDestinationIDs(t *testing.T) {
-	calls, url := newFakeAPI(t, postgresItem, http.StatusOK)
-	h := newHarness[PostgresModel](t, NewPostgresResource(), url)
-	p := postgresSaved()
-	p.Port = types.Int64Value(6432)
-	p.Destinations[0].ID = types.StringUnknown()
-	p.Destinations = append(p.Destinations, PostgresDestination{
-		Target:      target("", "shop", "customers"),
-		Tables:      []types.String{types.StringValue("public.customers")},
-		InitialLoad: types.BoolUnknown(),
-	})
-	h.update(p, withPassword(p, "new"), postgresSaved())
-
-	body := (*calls)[0].body
-	settings := body["settings"].(map[string]any)
-	if settings["password"] != "new" || settings["port"] != float64(6432) {
-		t.Errorf("unexpected settings %v", settings)
-	}
-	dests := body["destinations"].([]any)
-	first, second := dests[0].(map[string]any), dests[1].(map[string]any)
-	if first["id"] != "dest-1" || first["initial_load"] != true {
-		t.Errorf("existing destination should keep its id: %v", first)
-	}
-	if _, ok := second["id"]; ok {
-		t.Errorf("new destination should not send an id: %v", second)
-	}
-	if _, ok := second["initial_load"]; ok {
-		t.Errorf("a destination added later cannot ask for initial_load: %v", second)
-	}
-}
-
-func TestCredentialsVersionResendsSettings(t *testing.T) {
-	calls, url := newFakeAPI(t, postgresItem, http.StatusOK)
-	h := newHarness[PostgresModel](t, NewPostgresResource(), url)
-	p := postgresSaved()
-	p.CredentialsVersion = types.Int64Value(2)
-	h.update(p, withPassword(p, "rotated"), postgresSaved())
-	settings, _ := (*calls)[0].body["settings"].(map[string]any)
-	if len(*calls) != 1 || settings["password"] != "rotated" {
-		t.Fatalf("unexpected calls %+v", *calls)
-	}
-}
-
 func TestReadDetectsDriftAndRemovesMissing(t *testing.T) {
 	_, url := newFakeAPI(t, postgresItem, http.StatusOK)
 	h := newHarness[PostgresModel](t, NewPostgresResource(), url)
@@ -537,35 +494,31 @@ func TestSamePostgresTables(t *testing.T) {
 	}
 }
 
-func TestModifyPlanKeepsValuesThatAnUpdateDoesNotChange(t *testing.T) {
+func TestModifyPlanAllowsOnlyNameAndStatus(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness[PostgresModel](t, NewPostgresResource(), "http://unused.invalid")
-	// What Terraform plans when the list changes: every computed value is unknown.
-	plan := postgresSaved()
-	plan.Name = types.StringValue("renamed")
-	plan.Revision, plan.UpdatedAt = types.Int64Unknown(), types.StringUnknown()
-	plan.CredentialsConfigured, plan.SlotOwned = types.BoolUnknown(), types.BoolUnknown()
-	plan.Destinations = []PostgresDestination{
-		{Target: target("", "shop", "customers"), Tables: []types.String{types.StringValue("customers")}, InitialLoad: types.BoolUnknown()},
-		{Target: target("", "shop", "orders"), Tables: []types.String{types.StringValue("Orders")}, InitialLoad: types.BoolUnknown()},
+	// What Terraform plans for an update: each computed value is unknown.
+	rename := func() PostgresModel {
+		plan := postgresSaved()
+		plan.Name, plan.Status = types.StringValue("renamed"), types.StringValue("paused")
+		plan.Revision, plan.UpdatedAt = types.Int64Unknown(), types.StringUnknown()
+		plan.CredentialsConfigured, plan.SlotOwned = types.BoolUnknown(), types.BoolUnknown()
+		plan.Destinations[0].ID, plan.Destinations[0].InitialLoad = types.StringUnknown(), types.BoolUnknown()
+		return plan
 	}
-	run := func(plan PostgresModel) PostgresModel {
-		t.Helper()
+	run := func(plan, saved PostgresModel) fwresource.ModifyPlanResponse {
 		resp := fwresource.ModifyPlanResponse{Plan: tfsdk.Plan(h.state(plan))}
-		h.r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{Plan: resp.Plan, State: h.state(postgresSaved())}, &resp)
-		if resp.Diagnostics.HasError() {
-			t.Fatal(resp.Diagnostics)
-		}
-		return h.model(tfsdk.State(resp.Plan))
+		h.r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{Plan: resp.Plan, State: h.state(saved)}, &resp)
+		return resp
 	}
 
-	got := run(plan)
-	// The saved destination moved to the second position and keeps its values.
-	if d := got.Destinations[1]; d.ID.ValueString() != "dest-1" || !d.InitialLoad.ValueBool() {
-		t.Errorf("saved destination: %+v", d)
+	resp := run(rename(), postgresSaved())
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
 	}
-	if d := got.Destinations[0]; !d.ID.IsUnknown() || !d.InitialLoad.IsUnknown() {
-		t.Errorf("new destination: %+v", d)
+	got := h.model(tfsdk.State(resp.Plan))
+	if d := got.Destinations[0]; d.ID.ValueString() != "dest-1" || !d.InitialLoad.ValueBool() {
+		t.Errorf("saved destination: %+v", d)
 	}
 	if !got.CredentialsConfigured.ValueBool() || !got.SlotOwned.ValueBool() {
 		t.Errorf("credentials_configured %s, slot_owned %s", got.CredentialsConfigured, got.SlotOwned)
@@ -574,9 +527,28 @@ func TestModifyPlanKeepsValuesThatAnUpdateDoesNotChange(t *testing.T) {
 		t.Error("revision and updated_at change in each update: they must stay unknown")
 	}
 
-	// A settings change can send other credentials.
-	plan.Host = types.StringValue("other.example.com")
-	if got := run(plan); !got.CredentialsConfigured.IsUnknown() || !got.SlotOwned.IsUnknown() {
-		t.Errorf("after a settings change: credentials_configured %s, slot_owned %s", got.CredentialsConfigured, got.SlotOwned)
+	versioned := postgresSaved()
+	versioned.CredentialsVersion = types.Int64Value(1)
+	for name, change := range map[string]func(*PostgresModel){
+		"setting":             func(m *PostgresModel) { m.Port = types.Int64Value(6432) },
+		"unknown setting":     func(m *PostgresModel) { m.Host = types.StringUnknown() },
+		"destination table":   func(m *PostgresModel) { m.Destinations[0].Table = types.StringValue("orders_v2") },
+		"source table":        func(m *PostgresModel) { m.Destinations[0].Tables = []types.String{types.StringValue("other")} },
+		"new destination":     func(m *PostgresModel) { m.Destinations = append(m.Destinations, m.Destinations[0]) },
+		"credentials version": func(m *PostgresModel) { m.CredentialsVersion = types.Int64Value(2) },
+	} {
+		plan := rename()
+		plan.CredentialsVersion = types.Int64Value(1)
+		change(&plan)
+		if !run(plan, versioned).Diagnostics.HasError() {
+			t.Errorf("%s: the plan must fail", name)
+		}
+	}
+
+	// An imported connector has no saved version: the first value is a warning, not an error.
+	plan := rename()
+	plan.CredentialsVersion = types.Int64Value(1)
+	if d := run(plan, postgresSaved()).Diagnostics; d.HasError() || d.WarningsCount() != 1 {
+		t.Errorf("first credentials version: %v", d)
 	}
 }
