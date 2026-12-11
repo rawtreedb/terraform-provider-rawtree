@@ -92,3 +92,5 @@ terraform import rawtree_workflow.errors <workflow-id>
 ```
 
 After an import the HTTP header values are unknown, so the next apply sends the configured header values once.
+
+To import many workflows in one step, use [`terraform query`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/list-resources/workflow). It writes the `resource` and `import` blocks.
