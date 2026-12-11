@@ -18,7 +18,7 @@ variable "nats_password" {
 }
 
 # Read the stream EVENTS into default.events. The password is
-# write-only: change credentials_wo_version to send a new one.
+# write-only: sent only when the connector is created.
 resource "rawtree_nats_connector" "events" {
   name    = "events"
   servers = "tls://nats.example.com:4222"

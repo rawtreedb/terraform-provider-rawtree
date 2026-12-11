@@ -18,7 +18,7 @@ variable "kafka_password" {
 }
 
 # Read the topic events into default.events. The password is
-# write-only: change credentials_wo_version to send a new one.
+# write-only: sent only when the connector is created.
 resource "rawtree_kafka_connector" "events" {
   cluster = "analytics"
   name    = "events"
