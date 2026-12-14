@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
+	"github.com/rawtreedb/terraform-provider-rawtree/internal/datasources/query"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/api_key"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/cloudfront_ingestion"
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/resources/cluster"
@@ -185,7 +186,7 @@ func (p *RawtreeProvider) ListResources(_ context.Context) []func() list.ListRes
 }
 
 func (p *RawtreeProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{query.NewDataSource}
 }
 
 // splitCLIToken classifies the rtree CLI token: an API key (rt_...) or, after
