@@ -1,4 +1,4 @@
-# Contributing to the Rawtree Terraform Provider
+# Contributing to the RawTree Terraform Provider
 
 Thank you for your interest in contributing! This document provides guidelines for contributing to this project.
 
@@ -9,7 +9,7 @@ Thank you for your interest in contributing! This document provides guidelines f
 - [Go](https://golang.org/doc/install) >= 1.26
 - [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0
 - AWS credentials for running acceptance tests
-- A Rawtree account for running acceptance tests
+- A RawTree account for running acceptance tests
 
 ### Setting Up Your Development Environment
 
@@ -59,16 +59,22 @@ Then run `make install` and use Terraform normally — it will pick up your loca
 
 ```
 internal/
-├── client/                      # Shared Rawtree API client
+├── client/                      # Shared RawTree API client (on the RawTree Go SDK)
 ├── provider/                    # Provider configuration and setup
 ├── util/                        # Shared AWS helpers (IAM, S3, naming, tags, …)
+├── datasources/
+│   └── query/                   # rawtree_query
 └── resources/
+    ├── database/, table/, api_key/, workflow/   # API key resources
+    ├── cluster/, service_account/,
+    │   federation_issuer/, federation_rule/     # Access token resources
+    ├── connector/               # Kafka, NATS, PostgreSQL and S3 connectors
     ├── waf_ingestion/           # WAF logs via Kinesis Firehose
     ├── cloudfront_ingestion/    # CloudFront real-time logs via Kinesis + Firehose
     └── supabase_cdc_ingestion/  # Supabase Postgres CDC via ECS Fargate
 ```
 
-Each resource follows the same pattern: `resource.go` (CRUD), `schema.go` (schema definition), `models.go` (state types), plus AWS service-specific files.
+Each package has a `resource.go` (schema and CRUD). The AWS ingestion packages also have `schema.go`, `models.go` and AWS service-specific files.
 
 ### Adding a New Resource
 
@@ -80,7 +86,7 @@ Each resource follows the same pattern: `resource.go` (CRUD), `schema.go` (schem
 
 ### Running Acceptance Tests
 
-Acceptance tests create real AWS resources and require credentials + a Rawtree API key:
+Acceptance tests create real AWS resources and require credentials + a RawTree API key:
 
 ```sh
 export RAWTREE_API_KEY=rt_...
