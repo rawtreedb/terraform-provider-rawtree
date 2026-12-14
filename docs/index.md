@@ -20,7 +20,7 @@ RawTree has two credential types. Each resource page tells which credential the 
 | API key | `rt_...` | Databases, tables, API keys, workflows, and all AWS ingestion resources. The key selects its organization, cluster and default database. |
 | Access token | User JWT (OAuth access token or session token) | Clusters, connectors, service accounts, federation issuers and federation rules. API keys cannot manage these. |
 
-You can set both. Data-plane resources use the API key when it is set, else the access token.
+You can set both. Each resource uses only its own credential type: an access token cannot replace the API key for databases, tables, API keys, workflows and queries.
 
 The access token must belong to a user who is an organization administrator. A user OAuth access token expires after 15 minutes. `rtree login` stores one as `token` in `~/.config/rtree/config.json` and the CLI refreshes it; the provider does not refresh it, so start `terraform apply` with a new token.
 
@@ -80,10 +80,10 @@ variable "rawtree_access_token" {
 
 - `api_key` (String, Sensitive) - RawTree API key (`rt_...`). Required by the AWS ingestion resources. Can also be set via `RAWTREE_API_KEY`.
 - `access_token` (String, Sensitive) - RawTree user access token (OAuth access token or session token; workload federation tokens are not supported). Required for clusters, connectors, service accounts and federation. Can also be set via `RAWTREE_ACCESS_TOKEN`.
-- `api_url` (String) - RawTree API URL. Defaults to `https://api.rawtree.com`. Can also be set via `RAWTREE_API_URL`. Calls with an access token go to the regional host of the cluster (`https://api.<deployment>.<region>.aws.rawtree.com`).
+- `api_url` (String) - RawTree API URL. Defaults to `https://api.rawtree.com`. Can also be set via `RAWTREE_API_URL`. Calls with an access token that are for one cluster go to the regional host of that cluster (`https://api.<deployment>.<region>.aws.rawtree.com`).
 - `organization` (String) - Organization name. Used with `access_token`. Can also be set via `RAWTREE_ORG`.
 - `cluster` (String) - Cluster name or ID. Used with `access_token` for cluster-scoped resources. Can also be set via `RAWTREE_CLUSTER`.
-- `database` (String) - Default database for tables, workflows and ingestion. Defaults to the API key's database. Can also be set via `RAWTREE_DATABASE`.
+- `database` (String) - Default database for tables, workflows and ingestion. Defaults to the API key's database. Can also be set via `RAWTREE_DATABASE`. A workflow has no such default: set `database` on the workflow or on the provider.
 - `project` (String, Deprecated) - RawTree no longer has projects. Only `rawtree_supabase_cdc_ingestion` reads this value, for the names of its AWS resources. Can also be set via `RAWTREE_PROJECT`.
 
 ## Upgrade from 0.1
@@ -92,4 +92,4 @@ variable "rawtree_access_token" {
 - Replace `RAWTREE_URL` with `RAWTREE_API_URL`. The old name still works.
 - The default API URL is now `https://api.rawtree.com`.
 - The first `terraform apply` after the upgrade updates each WAF and CloudFront ingestion pipeline to the new ingest URL (`/v1/tables/{table}`). It does not replace AWS resources.
-- `rawtree_s3_ingestion` is removed. RawTree moves S3 ingestion to connectors. Destroy these pipelines with version 0.1 before the upgrade. From version 0.6, use [`rawtree_s3_connector`](resources/s3_connector.md).
+- `rawtree_s3_ingestion` is removed. RawTree moves S3 ingestion to connectors. Destroy these pipelines with version 0.1 before the upgrade. From version 0.6, use [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector).

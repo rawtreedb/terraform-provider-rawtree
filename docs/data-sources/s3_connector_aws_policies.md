@@ -7,7 +7,7 @@ description: |-
 
 # rawtree_s3_connector_aws_policies (Data Source)
 
-Gives the IAM documents for the role that a [`rawtree_s3_connector`](../resources/s3_connector.md) assumes. The API needs only the bucket URI, so you can create the role before the connector. See the example of the resource.
+Gives the IAM documents for the role that a [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector) assumes. The API needs only the bucket URI, so you can create the role before the connector. See the example of the resource.
 
 The role must have all the `required_role_tags`, or RawTree cannot assume it. The tag `rawtree.com/cluster` names the cluster whose RawTree servers can assume the role.
 

@@ -20,7 +20,7 @@ RawTree has two credential types. Each resource page tells which credential the 
 | API key | `rt_...` | Databases, tables, API keys, workflows, and all AWS ingestion resources. The key selects its organization, cluster and default database. |
 | Access token | User JWT (OAuth access token or session token) | Clusters, connectors, service accounts, federation issuers and federation rules. API keys cannot manage these. |
 
-You can set both. Data-plane resources use the API key when it is set, else the access token.
+You can set both. Each resource uses only its own credential type: an access token cannot replace the API key for databases, tables, API keys, workflows and queries.
 
 The access token must belong to a user who is an organization administrator. A user OAuth access token expires after 15 minutes. `rtree login` stores one as `token` in `~/.config/rtree/config.json` and the CLI refreshes it; the provider does not refresh it, so start `terraform apply` with a new token.
 

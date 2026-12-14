@@ -17,7 +17,7 @@ The supabase/etl worker reads the CA from the `POSTGRES_TLS_ROOT_CERTS` env var 
 
 2. **Runtime**: The provider creates an ECS cluster, task definition, service, execution role, and CloudWatch log group. The service runs exactly one Fargate task for the CDC worker.
 
-3. **Initialization**: By default, Terraform runs a one-off ECS task with `initialization_command = ["init"]` before starting the service. The long-running service uses `worker_command = ["run"]`.
+3. **Initialization**: If you set `run_initialization_task = true`, Terraform runs a one-off ECS task with `initialization_command = ["init"]` before starting the service. By default it does not run this task. The long-running service uses `worker_command = ["run"]`.
 
 ## Example Usage
 
@@ -77,7 +77,7 @@ Exactly one of the following is required:
 - `security_group_ids` (List of String) - Security group IDs for the Fargate task. If omitted, ECS uses the VPC default security group.
 - `assign_public_ip` (Boolean) - Whether the Fargate task should receive a public IPv4 address. Default: `false`.
 - `log_retention_days` (Number) - CloudWatch Logs retention in days. Default: `30`.
-- `run_initialization_task` (Boolean) - Run a one-off ECS task before starting the service. Default: `true`.
+- `run_initialization_task` (Boolean) - Run a one-off ECS task before starting the service. Default: `false`.
 - `initialization_command` (List of String) - Command for the optional one-off initialization task. Default: `["init"]`.
 - `worker_command` (List of String) - Command for the long-running worker container. Default: `["run"]`.
 - `environment` (Map of String) - Additional non-sensitive environment variables passed to both init and worker containers.
@@ -94,13 +94,13 @@ Exactly one of the following is required:
 - `task_definition_arn` (String) - The ARN of the active ECS task definition.
 - `log_group_name` (String) - The CloudWatch Logs group used by the worker.
 - `execution_role_arn` (String) - The IAM execution role used by ECS.
-- `config_secret_arn` (String) - ARN of the managed Secrets Manager secret holding the RawTree API key — and, when supplied inline, the Supabase database URL and CA certificate — as JSON keys (`RAWTREE_API_KEY`, `DATABASE_URL`, `POSTGRES_TLS_ROOT_CERT_PEM`).
+- `config_secret_arn` (String) - ARN of the managed Secrets Manager secret holding the RawTree API key — and, when supplied inline, the Supabase database URL and CA certificate — as JSON keys (`RAWTREE_API_KEY`, `DATABASE_URL`, `POSTGRES_TLS_ROOT_CERTS`).
 
 ## AWS Resources Created
 
 | Resource | Name Pattern | Purpose |
 |----------|--------------|---------|
-| Secrets Manager Secret | `rawtree/supabase-cdc/{name}/config` | JSON-encoded secret holding `RAWTREE_API_KEY` (always), plus `DATABASE_URL` and/or `POSTGRES_TLS_ROOT_CERT_PEM` when those values are supplied inline. |
+| Secrets Manager Secret | `rawtree/supabase-cdc/{name}/config` | JSON-encoded secret holding `RAWTREE_API_KEY` (always), plus `DATABASE_URL` and/or `POSTGRES_TLS_ROOT_CERTS` when those values are supplied inline. |
 | CloudWatch Log Group | `/aws/ecs/rawtree/supabase-cdc/{name}` | ECS task logs |
 | IAM Role | `rawtree-ecs-{name}` | ECS task execution role |
 | ECS Cluster | `rawtree-supabase-cdc-{name}` | Fargate service cluster |
@@ -134,10 +134,10 @@ The AWS credentials that run Terraform need these two statements. The first is f
   "Sid": "SupabaseCDCIngestion",
   "Effect": "Allow",
   "Action": [
-    "ecs:CreateCluster", "ecs:DeleteCluster",
+    "ecs:CreateCluster", "ecs:DeleteCluster", "ecs:DescribeClusters",
     "ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition",
     "ecs:CreateService", "ecs:UpdateService", "ecs:DeleteService",
-    "ecs:DescribeServices", "ecs:RunTask", "ecs:DescribeTasks", "ecs:TagResource",
+    "ecs:DescribeServices", "ecs:RunTask", "ecs:DescribeTasks", "ecs:StopTask", "ecs:TagResource",
     "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:TagResource",
     "secretsmanager:CreateSecret", "secretsmanager:PutSecretValue",
     "secretsmanager:DeleteSecret", "secretsmanager:GetSecretValue", "secretsmanager:TagResource"
