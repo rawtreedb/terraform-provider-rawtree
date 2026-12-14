@@ -30,6 +30,7 @@ type fakeAPI struct {
 	// snapshotLag makes the first status poll return the "snapshot not found" 404.
 	snapshotLag bool
 	expired     bool
+	failed      bool
 	deleted     bool
 }
 
@@ -91,7 +92,9 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 				_, _ = w.Write([]byte(`{"error":"not_found","message":"Cluster status snapshot not found."}`))
 				return
 			}
-			if f.polls > 1 {
+			if f.failed {
+				item["status"] = map[string]any{"phase": "error", "ready": false, "label": "Error", "message": "quota"}
+			} else if f.polls > 1 {
 				item["status"] = map[string]any{"phase": "ready", "ready": true, "label": "Ready"}
 			}
 			_ = json.NewEncoder(w).Encode(item)
@@ -222,30 +225,46 @@ func TestCreateKeepsProtectedClusterAfterPollFailure(t *testing.T) {
 	}
 }
 
-func TestCreateFailsOnErrorPhase(t *testing.T) {
-	pollInterval = time.Millisecond
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/organizations":
-			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11","name":"acme"}]}`))
-		case "/v1/regions":
-			_, _ = w.Write([]byte(`{"regions":[{"id":"` + testRegionID + `","name":"Ireland","cloud_region":"eu-west-1","deployment_id":"abcd1234","enabled":true}]}`))
-		default:
-			_, _ = w.Write([]byte(`{"id":"c-1","name":"analytics","created_at":"x","status":{"phase":"error","ready":false,"label":"Error","message":"quota"},"idle_timeout_minutes":60}`))
-		}
-	}))
-	defer srv.Close()
+func TestRecoverProtectedClusterAfterProvisioningError(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeAPI(t)
+	f.failed = true
 	r := newTestResource(srv.URL)
-	resp := fwresource.CreateResponse{State: emptyState()}
-	r.Create(context.Background(), fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &resp)
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected an error")
+	create := fwresource.CreateResponse{State: emptyState()}
+	r.Create(ctx, fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &create)
+	if !create.Diagnostics.HasError() || !strings.Contains(create.Diagnostics.Errors()[0].Detail(), "quota") {
+		t.Fatalf("expected provisioning error: %v", create.Diagnostics)
 	}
-	// The cluster ID is kept so Terraform taints the resource instead of orphaning it.
-	if m := stateModel(t, resp.State); m.ID.ValueString() != "c-1" || !m.DeletionProtection.ValueBool() {
-		t.Errorf("expected ID and deletion protection in state, got %+v", m)
+	m := stateModel(t, create.State)
+	if m.ID.ValueString() != "c-1" || m.Status.ValueString() != "error" || !m.DeletionProtection.ValueBool() {
+		t.Fatalf("expected protected failed cluster, got %+v", m)
+	}
+
+	// While tainted, Terraform tries Delete with the original protected state.
+	blocked := fwresource.DeleteResponse{State: create.State}
+	r.Delete(ctx, fwresource.DeleteRequest{State: create.State}, &blocked)
+	if !blocked.Diagnostics.HasError() || f.deleted {
+		t.Fatalf("replacement must be blocked: %v", blocked.Diagnostics)
+	}
+	for _, detail := range []string{create.Diagnostics.Errors()[0].Detail(), blocked.Diagnostics.Errors()[0].Detail()} {
+		for _, step := range []string{"c-1", "terraform untaint", "deletion_protection = false", "deletion_protection = true", "terraform apply -replace"} {
+			if !strings.Contains(detail, step) {
+				t.Errorf("missing %q in recovery instructions: %s", step, detail)
+			}
+		}
+	}
+
+	// After untaint, Terraform can apply a protection-only update in place.
+	m.DeletionProtection = types.BoolValue(false)
+	update := fwresource.UpdateResponse{State: create.State}
+	r.Update(ctx, fwresource.UpdateRequest{State: create.State, Plan: planFrom(t, m)}, &update)
+	if update.Diagnostics.HasError() || !update.State.Raw.Equal(stateFrom(t, m).Raw) || f.deleted {
+		t.Fatalf("expected only protection to change: %v, %v", update.State.Raw, update.Diagnostics)
+	}
+	del := fwresource.DeleteResponse{State: update.State}
+	r.Delete(ctx, fwresource.DeleteRequest{State: update.State}, &del)
+	if del.Diagnostics.HasError() || !f.deleted {
+		t.Fatalf("explicit replacement should now be allowed: %v", del.Diagnostics)
 	}
 }
 

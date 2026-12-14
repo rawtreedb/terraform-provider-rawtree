@@ -84,6 +84,15 @@ resource "rawtree_cluster" "byo_s3" {
 
 `name`, `idle_timeout_minutes`, `external_id`, `resource_tag` and the S3 buckets and paths are refreshed from the API. `replicas`, `min_size` and `max_size` are only read on import: a stopped or autoscaling cluster reports different resources, and that must not replace it.
 
+## Recover a failed cluster
+
+When RawTree reports a provisioning error, Terraform marks the cluster as tainted and plans to replace it. A protected cluster blocks that replacement. Terraform must update the existing cluster in place before it can delete it.
+
+1. Run `terraform state show rawtree_cluster.analytics` and verify the cluster ID and status in RawTree. Use your own resource address throughout.
+2. If Terraform marked the cluster as tainted, run `terraform untaint rawtree_cluster.analytics`. This clears the replacement request. It does not repair the cluster. If the cluster is healthy, keep protection enabled, review `terraform plan`, and stop here.
+3. **Only if you intend to delete the failed cluster and all its data**, set `deletion_protection = false` in the configuration. Run `terraform apply` and approve only an in-place change to that setting. Stop if the plan includes any deletion or replacement.
+4. To replace the failed cluster, fix the provisioning problem and restore `deletion_protection = true` in the configuration. Run `terraform apply -replace=rawtree_cluster.analytics` and review the plan before approving. The new cluster will have deletion protection enabled.
+
 ## Import
 
 Import with the cluster ID:

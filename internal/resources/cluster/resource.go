@@ -367,8 +367,11 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 	applyItem(&plan, item)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if item.Status.Phase == "error" {
-		resp.Diagnostics.AddError("Cluster provisioning failed",
-			fmt.Sprintf("Cluster %s reported an error. %s", item.Id, item.Status.Message.GetOrEmpty()))
+		detail := fmt.Sprintf("Cluster %s reported an error. %s", item.Id, item.Status.Message.GetOrEmpty())
+		if plan.DeletionProtection.ValueBool() {
+			detail += "\n\n" + protectedClusterRecovery
+		}
+		resp.Diagnostics.AddError("Cluster provisioning failed", detail)
 	}
 }
 
@@ -454,6 +457,12 @@ func (r *ClusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+const protectedClusterRecovery = "Deletion destroys all cluster data. Verify the cluster ID and status in RawTree before proceeding. " +
+	"If Terraform marked the cluster as tainted, run `terraform untaint ADDRESS` first so Terraform can update it in place. " +
+	"To allow deletion, set `deletion_protection = false` and apply only that change. " +
+	"For replacement, restore `deletion_protection = true` in the configuration and run `terraform apply -replace=ADDRESS`. " +
+	"Use the Terraform resource address for ADDRESS."
+
 func (r *ClusterResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state ClusterModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -464,7 +473,7 @@ func (r *ClusterResource) Delete(ctx context.Context, req resource.DeleteRequest
 	// Null (an import that was not applied) counts as protected.
 	if state.DeletionProtection.IsNull() || state.DeletionProtection.ValueBool() {
 		resp.Diagnostics.AddAttributeError(path.Root("deletion_protection"), "Cluster is protected from deletion",
-			"The deletion of a cluster destroys its data. Set `deletion_protection = false`, run `terraform apply`, then try again.")
+			fmt.Sprintf("Cluster %s is protected. %s", state.ID.ValueString(), protectedClusterRecovery))
 		return
 	}
 
