@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/oapi-codegen/nullable"
 	"github.com/rawtreedb/rawtree-sdk-go"
@@ -138,7 +139,7 @@ func connectorSchema(source string, settings, destination map[string]schema.Attr
 			},
 		},
 		"credentials_wo_version": schema.Int64Attribute{
-			Description: "Change this value to send the write-only attributes to the API again.",
+			Description: "Version of the write-only attributes. The API reads them only when it creates the connector, so a change of this value is refused.",
 			Optional:    true,
 		},
 		"status": schema.StringAttribute{
@@ -187,7 +188,7 @@ func connectorSchema(source string, settings, destination map[string]schema.Attr
 // secretAttribute is a write-only string. Terraform does not store it in the state or the plan.
 func secretAttribute(description string, validators ...validator.String) schema.StringAttribute {
 	return schema.StringAttribute{
-		Description: description + " Write-only: change credentials_wo_version to send a new value. Requires Terraform 1.11 or later.",
+		Description: description + " Write-only: sent only when the connector is created. Requires Terraform 1.11 or later.",
 		Optional:    true,
 		Sensitive:   true,
 		WriteOnly:   true,
@@ -296,31 +297,19 @@ func (r *Resource[M, P]) Read(ctx context.Context, req resource.ReadRequest, res
 }
 
 func (r *Resource[M, P]) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan, state, config M
+	var plan, state M
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	m, old := P(&plan), P(&state)
 	base, oldBase := m.base(), old.base()
 
+	// The API changes only the name and the status. ModifyPlan refuses each other change.
 	var body rawtree.UpdateConnectorRequest
 	if !base.Name.Equal(oldBase.Name) {
 		body.Name = nullable.NewNullableWithValue(base.Name.ValueString())
-	}
-	planDest := requestDestinations(m.destinations(), old.destinations(), false)
-	if !reflect.DeepEqual(planDest, requestDestinations(old.destinations(), old.destinations(), false)) {
-		var dests []rawtree.ConnectorDestinationRequest
-		recode(planDest, &dests)
-		body.Destinations = nullable.NewNullableWithValue(dests)
-	}
-	settings := m.settings()
-	if !reflect.DeepEqual(settings, old.settings()) || !base.CredentialsVersion.Equal(oldBase.CredentialsVersion) {
-		// The write-only values are not in state, so they are resent from config with every settings change.
-		P(&config).secrets(settings)
-		body.Settings = nullable.NewNullableWithValue(settings)
 	}
 	if !base.Status.IsUnknown() && !base.Status.Equal(oldBase.Status) {
 		body.Status = nullable.NewNullableWithValue(rawtree.ConnectorStatus(base.Status.ValueString()))
@@ -401,11 +390,10 @@ func recode(in, out any) {
 	_ = json.Unmarshal(b, out)
 }
 
-// requestDestinations builds the request destinations. On update, a destination
-// keeps the ID of the saved destination with the same database and table, else
-// of the saved destination at the same position. The API then updates it in
-// place and keeps its consumer group, instead of creating a new one.
-func requestDestinations(dests, saved []DestinationModel, creating bool) []destination {
+// matchSaved returns, for each destination, the index of the saved destination
+// whose ID it keeps, or -1: the one with the same database and table, else the
+// one at the same position.
+func matchSaved(dests, saved []Target) []int {
 	used := map[int]bool{}
 	match := make([]int, len(dests))
 	for j, d := range dests {
@@ -422,6 +410,125 @@ func requestDestinations(dests, saved []DestinationModel, creating bool) []desti
 			used[j], match[j] = true, j
 		}
 	}
+	return match
+}
+
+// ponytail: an error and not a replacement in the plan, until the cutover of a
+// replaced connector has a review. Then add the paths to resp.RequiresReplace.
+const immutableDetail = "The API can change only the name and the status of a connector. " +
+	"A change of the settings, the destinations or the credentials needs a new connector. " +
+	"A new connector does not keep the read position of the source and does not load older data again. " +
+	"To continue, put the configuration back, or remove the connector from Terraform with a destroy and create it again."
+
+var _ resource.ResourceWithModifyPlan = &Resource[KafkaModel, *KafkaModel]{}
+
+// ModifyPlan refuses a change that the API cannot make in place. It also
+// keeps the computed values that an update does not change, so the
+// plan does not show them as "(known after apply)".
+func (r *Resource[M, P]) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state map[string]tftypes.Value
+	if req.Plan.Raw.As(&plan) != nil || req.State.Raw.As(&state) != nil {
+		return
+	}
+
+	// The API changes only the name and the status of a connector. A plan that
+	// replaces the connector, after a change of the cluster, has no such limit.
+	var p, s M
+	// A value that is not known at plan time counts as a change.
+	changed := req.Plan.Get(ctx, &p).HasError() || req.State.Get(ctx, &s).HasError()
+	if m, old := P(&p), P(&s); !changed {
+		v, oldV := m.base().CredentialsVersion, old.base().CredentialsVersion
+		changed = !reflect.DeepEqual(m.settings(), old.settings()) ||
+			!reflect.DeepEqual(requestDestinations(m.destinations(), old.destinations(), false), requestDestinations(old.destinations(), old.destinations(), false)) ||
+			(!oldV.IsNull() && !v.Equal(oldV))
+		if oldV.IsNull() && !v.IsNull() {
+			// An imported connector has no saved version, so the first value is not a change.
+			resp.Diagnostics.AddAttributeWarning(path.Root("credentials_wo_version"), "Credentials are not sent",
+				"Terraform saves this credentials_wo_version, but the connector keeps the credentials that it has.")
+		}
+	}
+	if changed && len(resp.RequiresReplace) == 0 {
+		resp.Diagnostics.AddError("Connector configuration cannot change in place", immutableDetail)
+		return
+	}
+
+	// Only a change of the settings or of credentials_wo_version sends credentials to the API.
+	settingsChange := false
+	for k, v := range plan {
+		switch k {
+		case "destinations", "name", "status", "revision", "updated_at", "credentials_configured", "slot_owned":
+		default:
+			settingsChange = settingsChange || !v.Equal(state[k])
+		}
+	}
+	if !settingsChange {
+		for _, k := range []string{"credentials_configured", "slot_owned"} {
+			if v, ok := plan[k]; ok && !v.IsKnown() {
+				var saved types.Bool
+				resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root(k), &saved)...)
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(k), saved)...)
+			}
+		}
+	}
+
+	var planned, saved types.List
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("destinations"), &planned)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("destinations"), &saved)...)
+	if resp.Diagnostics.HasError() || planned.IsUnknown() || planned.IsNull() || saved.IsNull() {
+		return
+	}
+	// ok is false when a database or table is not known yet: the match at apply can then differ.
+	targets := func(l types.List) (out []Target, ok bool) {
+		for _, e := range l.Elements() {
+			o, _ := e.(types.Object)
+			db, _ := o.Attributes()["database"].(types.String)
+			table, _ := o.Attributes()["table"].(types.String)
+			if o.IsUnknown() || db.IsUnknown() || table.IsUnknown() {
+				return nil, false
+			}
+			out = append(out, Target{Database: db, Table: table})
+		}
+		return out, true
+	}
+	dests, ok := targets(planned)
+	old, _ := targets(saved)
+	if !ok {
+		return
+	}
+	elems := planned.Elements()
+	for j, i := range matchSaved(dests, old) {
+		if i < 0 {
+			continue
+		}
+		o := elems[j].(types.Object)
+		attrs := maps.Clone(o.Attributes())
+		// Update sends these three values of the saved destination, and the API keeps them.
+		for _, k := range []string{"id", "group_id", "initial_load"} {
+			if v, ok := attrs[k]; ok && v.IsUnknown() {
+				attrs[k] = saved.Elements()[i].(types.Object).Attributes()[k]
+			}
+		}
+		elems[j] = types.ObjectValueMust(o.AttributeTypes(ctx), attrs)
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("destinations"), types.ListValueMust(planned.ElementType(ctx), elems))...)
+}
+
+// requestDestinations builds the request destinations. On update, a destination
+// keeps the ID of the saved destination with the same database and table, else
+// of the saved destination at the same position. The API then updates it in
+// place and keeps its consumer group, instead of creating a new one.
+func requestDestinations(dests, saved []DestinationModel, creating bool) []destination {
+	targets := func(in []DestinationModel) []Target {
+		out := make([]Target, len(in))
+		for i, d := range in {
+			out[i] = d.Target
+		}
+		return out
+	}
+	match := matchSaved(targets(dests), targets(saved))
 	out := make([]destination, 0, len(dests))
 	for j, d := range dests {
 		req := destination{

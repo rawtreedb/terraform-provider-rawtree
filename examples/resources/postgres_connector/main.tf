@@ -18,7 +18,7 @@ variable "pg_password" {
 }
 
 # Stream changes of public.orders into shop.orders. The password is
-# write-only: change credentials_wo_version to send a new one.
+# write-only: sent only when the connector is created.
 resource "rawtree_postgres_connector" "orders" {
   name = "orders-cdc"
 

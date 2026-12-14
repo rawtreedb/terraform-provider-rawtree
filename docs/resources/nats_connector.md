@@ -9,7 +9,9 @@ description: |-
 
 Manages a NATS connector in a cluster. The connector reads NATS JetStream streams and writes each stream into a Tinybird RawTree table (a destination).
 
-Secrets go in write-only attributes (`_wo`). Terraform never stores them in state or plan files. Because Terraform cannot see a change of a write-only value, change `credentials_wo_version` to send new values. Write-only attributes need Terraform 1.11 or later.
+Secrets go in write-only attributes (`_wo`). Terraform never stores them in state or plan files. The API reads them only when it creates the connector.
+
+Only `name` and `status` can change in place. Terraform refuses a plan that changes the settings, the destinations or `credentials_wo_version`: such a change needs a new connector. A new connector does not keep the read position of the source and does not load older data again. To make the change, destroy the connector and create it again. Write-only attributes need Terraform 1.11 or later.
 
 Each optional setting without a value uses the API default, and the provider does not report that default as a change.
 
@@ -45,7 +47,7 @@ resource "rawtree_nats_connector" "events" {
 
 - `name` (String) - Connector name. Can be changed in place.
 - `servers` (String) - NATS servers as a comma-separated list of `nats://` or `tls://` URLs, 1 to 32.
-- `destinations` (List of Object) - Destination tables. Can be changed in place; a destination keeps its ID while its `database` and `table` stay the same.
+- `destinations` (List of Object) - Destination tables. Cannot change after creation.
   - `database` (String, Required) - Destination database.
   - `table` (String, Required) - Destination table.
   - `stream` (String, Required) - NATS stream to read.
@@ -66,7 +68,7 @@ resource "rawtree_nats_connector" "events" {
 - `batch` (Object) - Batch settings.
   - `max_events` (Number) - Maximum number of events in a batch, 1 to 100000.
   - `timeout_secs` (Number) - Maximum age of a batch in seconds, more than 0 and at most 60.
-- `credentials_wo_version` (Number) - Change it to send the write-only attributes again.
+- `credentials_wo_version` (Number) - Version of the write-only attributes. Cannot change after creation.
 - `status` (String) - `active` or `paused`. Can be changed in place.
 
 ### Read-Only

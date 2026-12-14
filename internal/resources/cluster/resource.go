@@ -197,8 +197,9 @@ func resourceSchema() schema.Schema {
 				PlanModifiers: replaceKeep,
 			},
 			"status": schema.StringAttribute{
-				Description: "Lifecycle phase, for example ready, stopped or provisioning.",
-				Computed:    true,
+				Description:   "Lifecycle phase, for example ready, stopped or provisioning.",
+				Computed:      true,
+				PlanModifiers: keep,
 			},
 			"deployment_id": schema.StringAttribute{
 				Description:   "Regional deployment that serves the cluster.",
@@ -211,8 +212,9 @@ func resourceSchema() schema.Schema {
 				PlanModifiers: keep,
 			},
 			"rawtree_version": schema.StringAttribute{
-				Description: "RawTree version the cluster runs.",
-				Computed:    true,
+				Description:   "RawTree version the cluster runs.",
+				Computed:      true,
+				PlanModifiers: keep,
 			},
 			"created_at": schema.StringAttribute{
 				Description:   "Creation timestamp.",
@@ -435,10 +437,9 @@ func (r *ClusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	// Drop the cached route of the old name, so resources that select the cluster by name resolve it again.
 	r.client.ForgetCluster(state.ID.ValueString(), state.Name.ValueString())
 	applyItem(&plan, item)
-	if changed {
-		// The PATCH response has no status snapshot: keep the last values that were read.
-		plan.Status, plan.RawtreeVersion = state.Status, state.RawtreeVersion
-	}
+	// The PATCH response has no status snapshot, and the plan promises the last
+	// values that were read: the next refresh updates them.
+	plan.Status, plan.RawtreeVersion = state.Status, state.RawtreeVersion
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
