@@ -109,6 +109,45 @@ Exactly one of the following is required:
 
 All resources are tagged with `managed-by: terraform-provider-rawtree`.
 
+## Required AWS Permissions
+
+The AWS credentials that run Terraform need these two statements. The first is for the IAM roles and policies of the pipeline.
+
+```json
+{
+  "Sid": "IAMRolesAndPolicies",
+  "Effect": "Allow",
+  "Action": [
+    "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole",
+    "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+    "iam:CreatePolicy", "iam:DeletePolicy"
+  ],
+  "Resource": [
+    "arn:aws:iam::*:role/rawtree-*",
+    "arn:aws:iam::*:policy/rawtree-*"
+  ]
+}
+```
+
+```json
+{
+  "Sid": "SupabaseCDCIngestion",
+  "Effect": "Allow",
+  "Action": [
+    "ecs:CreateCluster", "ecs:DeleteCluster",
+    "ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition",
+    "ecs:CreateService", "ecs:UpdateService", "ecs:DeleteService",
+    "ecs:DescribeServices", "ecs:RunTask", "ecs:DescribeTasks", "ecs:TagResource",
+    "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:TagResource",
+    "secretsmanager:CreateSecret", "secretsmanager:PutSecretValue",
+    "secretsmanager:DeleteSecret", "secretsmanager:GetSecretValue", "secretsmanager:TagResource"
+  ],
+  "Resource": "*"
+}
+```
+
+Scope `Resource` to specific ARNs in production. The examples use `*` for simplicity.
+
 ## Networking
 
 The selected subnets must have outbound access to the Supabase direct Postgres endpoint and the RawTree API. Supabase direct Postgres can be IPv6-only, so use subnets and routing that support the endpoint your Supabase project exposes.
