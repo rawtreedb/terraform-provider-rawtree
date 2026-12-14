@@ -1,105 +1,102 @@
 # Terraform Provider for Tinybird RawTree
 
-Use this provider to manage [Tinybird RawTree](https://rawtree.com) databases, tables, API keys, workflows, clusters, connectors and workload identity, and to build AWS pipelines that ingest data into RawTree.
+Manage [Tinybird RawTree](https://rawtree.com) with Terraform: create databases and tables, and build the pipelines that ingest your data.
 
-## Resources
+## Quick start
 
-| Resource | Description | Credential |
-|----------|-------------|------------|
-| [`rawtree_database`](docs/resources/database.md) | Database, optionally on your own S3 bucket | API key |
-| [`rawtree_table`](docs/resources/table.md) | Table with sorting key, TTL and settings | API key |
-| [`rawtree_api_key`](docs/resources/api_key.md) | API key with a permission level or database roles | API key |
-| [`rawtree_workflow`](docs/resources/workflow.md) | Scheduled SQL query with table, HTTP and Slack sinks | API key |
-| [`rawtree_cluster`](docs/resources/cluster.md) | Cluster in an organization region | Access token (interactive use only) |
-| [`rawtree_kafka_connector`](docs/resources/kafka_connector.md) | Kafka connector | Access token (interactive use only) |
-| [`rawtree_nats_connector`](docs/resources/nats_connector.md) | NATS connector | Access token (interactive use only) |
-| [`rawtree_postgres_connector`](docs/resources/postgres_connector.md) | PostgreSQL connector | Access token (interactive use only) |
-| [`rawtree_service_account`](docs/resources/service_account.md) | Organization service account | Access token (interactive use only) |
-| [`rawtree_federation_issuer`](docs/resources/federation_issuer.md) | Trusted OIDC issuer for workload federation | Access token (interactive use only) |
-| [`rawtree_federation_rule`](docs/resources/federation_rule.md) | Rule that maps an external identity to a principal | Access token (interactive use only) |
-| [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md) | Supabase Postgres CDC ingestion via ECS Fargate | API key |
-| [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md) | Real-time AWS WAF log streaming via Kinesis Data Firehose | API key |
-| [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md) | Real-time CloudFront access log streaming via Kinesis and Firehose | API key |
+This guide takes you from an empty directory to rows in a RawTree table.
 
-## Features
+**Before you start**
 
-### WAF Ingestion (`rawtree_waf_ingestion`)
+- [Terraform](https://developer.hashicorp.com/terraform/downloads) 1.0 or later
+- A RawTree account. The console creates your first cluster when you sign up.
+- An API key (`rt_...`) that can create databases. To get one, open **API keys** in the RawTree console.
 
-- **Real-time streaming**: Stream AWS WAF logs directly to RawTree via Kinesis Data Firehose
-- **Zero code**: No Lambda or Glue required — Firehose delivers to the RawTree HTTP endpoint
-- **S3 backup**: Failed deliveries are automatically backed up with configurable retention
-- **Configurable buffering**: Tune delivery latency vs. throughput with buffer size and interval settings
+### 1. Configure the provider
 
-### CloudFront Ingestion (`rawtree_cloudfront_ingestion`)
-
-- **Real-time streaming**: Stream CloudFront access logs to RawTree via Kinesis Data Stream and Firehose
-- **Configurable fields**: Choose which CloudFront log fields to include (20 recommended fields by default)
-- **Sampling**: Control the percentage of requests that generate log records (1-100%)
-- **S3 backup**: Failed deliveries are automatically backed up with a 30-day lifecycle policy
-
-### Supabase CDC Ingestion (`rawtree_supabase_cdc_ingestion`)
-
-- **Long-running CDC**: Run the RawTree Supabase ETL worker as a single ECS Fargate service
-- **Managed runtime**: Creates ECS, IAM, CloudWatch Logs, and Secrets Manager resources
-- **Secret-aware**: Supports existing Secrets Manager ARNs for the Supabase database URL and CA certificate
-- **Configurable sizing**: Tune Fargate CPU and memory with validated combinations
-
-## Requirements
-
-- [Terraform](https://developer.hashicorp.com/terraform/downloads) >= 1.0 (>= 1.11 for the connector resources, which have write-only attributes)
-- [Go](https://golang.org/doc/install) >= 1.26 (to build the provider)
-- AWS credentials with the [required permissions](#required-aws-permissions) (ingestion resources only)
-- A [RawTree](https://rawtree.com) account with an API key (`rt_...`), and an access token for the access-token resources
-
-## Installation
+Put this in a file `main.tf`:
 
 ```hcl
 terraform {
   required_providers {
     rawtree = {
       source  = "rawtreedb/rawtree"
-      version = "~> 0.2"
+      version = "~> 0.5"
     }
   }
 }
+
+provider "rawtree" {}
 ```
 
-## Authentication
+Give the API key to the provider through the environment, so that it stays out of your files:
 
-RawTree has two credential types:
+```sh
+export RAWTREE_API_KEY=rt_...
+```
 
-- **API key** (`rt_...`): the key selects its organization, cluster and default database. Changes to databases, API keys and workflows need an `admin` key.
-- **Access token** (user OAuth access token or session token): required for clusters, connectors, service accounts and federation. A user OAuth token expires after 15 minutes and the provider does not refresh it. Workload federation tokens are not supported, so these resources are for interactive use only: run them from a workstation, not in CI.
+### 2. Create a database and a table
 
-The provider resolves each value in this order:
-
-1. Provider configuration block
-2. Environment variables (`RAWTREE_API_KEY`, `RAWTREE_ACCESS_TOKEN`, `RAWTREE_API_URL`, `RAWTREE_ORG`, `RAWTREE_CLUSTER`, `RAWTREE_DATABASE`)
-3. rtree CLI config file (`~/.config/rtree/config.json`, created by `rtree login`)
+Add this to `main.tf`:
 
 ```hcl
-provider "rawtree" {
-  api_key  = var.rawtree_api_key # or set RAWTREE_API_KEY
-  database = "analytics"         # optional, defaults to the API key's database
+resource "rawtree_database" "analytics" {
+  name = "analytics"
 }
 
-provider "rawtree" {
-  alias        = "admin"
-  access_token = var.rawtree_access_token # or set RAWTREE_ACCESS_TOKEN
-  organization = "my-org"                 # or set RAWTREE_ORG
-  cluster      = "production"             # or set RAWTREE_CLUSTER
+resource "rawtree_table" "events" {
+  database = rawtree_database.analytics.name
+  name     = "events"
 }
 ```
 
-### Upgrade from 0.1
+Then create them:
 
-RawTree no longer has projects. Remove `project` from the provider block, and remove `organization` and `project` from the ingestion resources. Set `database` if you do not use the API key's database. The first `terraform apply` updates each WAF and CloudFront pipeline in place to the new ingest URL. It does not replace AWS resources. `rawtree_supabase_cdc_ingestion` still reads the deprecated `project` value.
+```sh
+terraform init
+terraform apply
+```
 
-`rawtree_s3_ingestion` is removed, because RawTree moves S3 ingestion to connectors. Destroy these pipelines with version 0.1 before the upgrade. As an alternative, run `terraform state rm` and delete the Glue job, the Lambda function, the EventBridge rule and the IAM roles by hand.
+You do not declare columns. The table creates them from the data that it receives.
 
-## Quick Start
+### 3. Send the first rows
 
-### WAF Log Ingestion
+```sh
+curl -X POST "https://api.rawtree.com/v1/tables/events?database=analytics" \
+  -H "Authorization: Bearer $RAWTREE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '[{"action":"signup","user_id":1},{"action":"login","user_id":1}]'
+```
+
+### 4. Query the rows
+
+```sh
+curl -G "https://api.rawtree.com/v1/query" \
+  -H "Authorization: Bearer $RAWTREE_API_KEY" \
+  --data-urlencode "database=analytics" \
+  --data-urlencode "sql=SELECT action, count() AS events FROM events GROUP BY action"
+```
+
+The response has one row for each action. Your data is in RawTree.
+
+### Clean up
+
+`terraform destroy` removes the table and the database, with the rows.
+
+## Next: ingest from your sources
+
+Each resource creates the full pipeline into a RawTree table.
+
+| Source | Resource |
+|--------|----------|
+| AWS WAF logs | [`rawtree_waf_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/waf_ingestion) |
+| CloudFront access logs | [`rawtree_cloudfront_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/cloudfront_ingestion) |
+| Supabase Postgres (CDC) | [`rawtree_supabase_cdc_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/supabase_cdc_ingestion) |
+| Kafka | [`rawtree_kafka_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/kafka_connector) |
+| NATS | [`rawtree_nats_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/nats_connector) |
+| PostgreSQL | [`rawtree_postgres_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/postgres_connector) |
+
+For example, AWS WAF logs:
 
 ```hcl
 resource "rawtree_waf_ingestion" "waf_logs" {
@@ -109,162 +106,17 @@ resource "rawtree_waf_ingestion" "waf_logs" {
 }
 ```
 
-### CloudFront Log Ingestion
+The three AWS resources also need AWS credentials. Each page lists the permissions. The three connectors need a user access token and not an API key, so run them from a workstation and not in CI.
 
-```hcl
-resource "rawtree_cloudfront_ingestion" "logs" {
-  table           = "cloudfront_logs"
-  distribution_id = "E1234567890ABC"
-  region          = "us-east-1"
-}
-```
+## Usage
 
-### Supabase CDC Ingestion
+For examples of each resource, see the [examples](examples/) directory.
 
-```hcl
-resource "rawtree_supabase_cdc_ingestion" "orders" {
-  name        = "orders"
-  region      = "us-east-1"
-  publication = "rawtree_publication"
+For the arguments and the behavior of each resource, see the [documentation in the Terraform Registry](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs).
 
-  database_url_secret_arn = aws_secretsmanager_secret.supabase_database_url.arn
-  tls_root_cert_secret_arn = aws_secretsmanager_secret.supabase_ca.arn
-
-  subnet_ids         = var.private_subnet_ids
-  security_group_ids = [aws_security_group.rawtree_supabase_cdc.id]
-
-  cpu    = 512
-  memory = 1024
-}
-```
-
-See the full resource documentation for detailed schema, AWS resources created, and configuration options:
-- [`rawtree_supabase_cdc_ingestion`](docs/resources/supabase_cdc_ingestion.md)
-- [`rawtree_waf_ingestion`](docs/resources/waf_ingestion.md)
-- [`rawtree_cloudfront_ingestion`](docs/resources/cloudfront_ingestion.md)
-
-## Required AWS Permissions
-
-The AWS credentials used to run Terraform need different permissions depending on which resources you use.
-
-### Common
-
-```json
-{
-  "Sid": "IAMRolesAndPolicies",
-  "Effect": "Allow",
-  "Action": [
-    "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole",
-    "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-    "iam:CreatePolicy", "iam:DeletePolicy"
-  ],
-  "Resource": [
-    "arn:aws:iam::*:role/rawtree-*",
-    "arn:aws:iam::*:policy/rawtree-*"
-  ]
-}
-```
-
-### For `rawtree_waf_ingestion`
-
-Firehose, WAFv2, and S3 permissions. See [`docs/resources/waf_ingestion.md`](docs/resources/waf_ingestion.md) for the full list of AWS resources created.
-
-```json
-{
-  "Sid": "WafIngestion",
-  "Effect": "Allow",
-  "Action": [
-    "firehose:CreateDeliveryStream", "firehose:DeleteDeliveryStream",
-    "firehose:DescribeDeliveryStream", "firehose:UpdateDestination",
-    "firehose:TagDeliveryStream",
-    "wafv2:PutLoggingConfiguration", "wafv2:DeleteLoggingConfiguration",
-    "wafv2:GetLoggingConfiguration",
-    "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
-    "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
-    "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"
-  ],
-  "Resource": "*"
-}
-```
-
-### For `rawtree_cloudfront_ingestion`
-
-Kinesis, Firehose, CloudFront, and S3 permissions. See [`docs/resources/cloudfront_ingestion.md`](docs/resources/cloudfront_ingestion.md) for the full list of AWS resources created.
-
-```json
-{
-  "Sid": "CloudFrontIngestion",
-  "Effect": "Allow",
-  "Action": [
-    "kinesis:CreateStream", "kinesis:DeleteStream", "kinesis:DescribeStreamSummary",
-    "firehose:CreateDeliveryStream", "firehose:DeleteDeliveryStream",
-    "firehose:DescribeDeliveryStream", "firehose:UpdateDestination",
-    "cloudfront:CreateRealtimeLogConfig", "cloudfront:DeleteRealtimeLogConfig",
-    "cloudfront:GetRealtimeLogConfig", "cloudfront:UpdateRealtimeLogConfig",
-    "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution",
-    "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
-    "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
-    "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"
-  ],
-  "Resource": "*"
-}
-```
-
-### For `rawtree_supabase_cdc_ingestion`
-
-ECS, CloudWatch Logs, Secrets Manager, and IAM permissions. See [`docs/resources/supabase_cdc_ingestion.md`](docs/resources/supabase_cdc_ingestion.md) for the full list of AWS resources created.
-
-```json
-{
-  "Sid": "SupabaseCDCIngestion",
-  "Effect": "Allow",
-  "Action": [
-    "ecs:CreateCluster", "ecs:DeleteCluster",
-    "ecs:RegisterTaskDefinition", "ecs:DeregisterTaskDefinition",
-    "ecs:CreateService", "ecs:UpdateService", "ecs:DeleteService",
-    "ecs:DescribeServices", "ecs:RunTask", "ecs:DescribeTasks", "ecs:TagResource",
-    "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:TagResource",
-    "secretsmanager:CreateSecret", "secretsmanager:PutSecretValue",
-    "secretsmanager:DeleteSecret", "secretsmanager:GetSecretValue", "secretsmanager:TagResource"
-  ],
-  "Resource": "*"
-}
-```
-
-> **Tip**: Scope `Resource` to specific ARNs in production. The examples above use `*` for simplicity.
-
-## Development
-
-### Building
-
-```sh
-go build -v ./...
-```
-
-### Testing
-
-```sh
-# Unit tests
-go test -v ./...
-
-# Acceptance tests (requires AWS + RawTree credentials)
-# See test/README.md for setup instructions
-TF_ACC=1 go test -v -timeout 30m ./internal/resources/waf_ingestion/
-TF_ACC=1 go test -v -timeout 30m ./internal/resources/cloudfront_ingestion/
-```
-
-### Using a local build
-
-Add this to your `~/.terraformrc`:
-
-```hcl
-provider_installation {
-  dev_overrides {
-    "rawtreedb/rawtree" = "/path/to/terraform-provider-rawtree"
-  }
-  direct {}
-}
-```
+- [Start with an existing cluster, or create one](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/guides/getting-started): import what you have with `terraform query`
+- [Upgrade from 0.1](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs#upgrade-from-01)
+- [Build and test the provider](CONTRIBUTING.md)
 
 ## License
 
