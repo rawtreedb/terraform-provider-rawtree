@@ -80,6 +80,9 @@ func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
 		case "DELETE /v1/connectors/conn-1":
 			_, _ = w.Write([]byte(`{"deleted":true}`))
 			return
+		case "POST /v1/connectors/s3/aws-iam-policies":
+			_, _ = w.Write([]byte(s3Policies))
+			return
 		default:
 			t.Errorf("unexpected request %s", c.key)
 			w.WriteHeader(http.StatusNotFound)

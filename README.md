@@ -14,6 +14,7 @@ Use this provider to manage [Tinybird RawTree](https://rawtree.com) databases, t
 | [`rawtree_kafka_connector`](docs/resources/kafka_connector.md) | Kafka connector | Access token (interactive use only) |
 | [`rawtree_nats_connector`](docs/resources/nats_connector.md) | NATS connector | Access token (interactive use only) |
 | [`rawtree_postgres_connector`](docs/resources/postgres_connector.md) | PostgreSQL connector | Access token (interactive use only) |
+| [`rawtree_s3_connector`](docs/resources/s3_connector.md) | S3 connector, with the data source [`rawtree_s3_connector_aws_policies`](docs/data-sources/s3_connector_aws_policies.md) for its IAM role | Access token (interactive use only) |
 | [`rawtree_service_account`](docs/resources/service_account.md) | Organization service account | Access token (interactive use only) |
 | [`rawtree_federation_issuer`](docs/resources/federation_issuer.md) | Trusted OIDC issuer for workload federation | Access token (interactive use only) |
 | [`rawtree_federation_rule`](docs/resources/federation_rule.md) | Rule that maps an external identity to a principal | Access token (interactive use only) |

@@ -167,6 +167,7 @@ func (p *RawtreeProvider) Resources(_ context.Context) []func() resource.Resourc
 		connector.NewKafkaResource,
 		connector.NewNatsResource,
 		connector.NewPostgresResource,
+		connector.NewS3Resource,
 		database.NewResource,
 		federation_issuer.NewResource,
 		federation_rule.NewResource,
@@ -185,7 +186,7 @@ func (p *RawtreeProvider) ListResources(_ context.Context) []func() list.ListRes
 }
 
 func (p *RawtreeProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{connector.NewS3PoliciesDataSource}
 }
 
 // splitCLIToken classifies the rtree CLI token: an API key (rt_...) or, after
