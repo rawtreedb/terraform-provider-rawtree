@@ -101,6 +101,46 @@ The backup bucket has a 30-day lifecycle policy so failed records don't accumula
 
 **Retrying failed records**: There is no built-in Firehose mechanism to replay records from S3. If records land in the backup bucket, you can re-ingest them by manually POSTing them to the RawTree API. In practice, if delivery is failing, fix the root cause (API outage, auth issue) -- Firehose automatically retries live traffic once the endpoint recovers. The S3 backup captures records lost during the outage window.
 
+## Required AWS Permissions
+
+The AWS credentials that run Terraform need these two statements. The first is for the IAM roles and policies of the pipeline.
+
+```json
+{
+  "Sid": "IAMRolesAndPolicies",
+  "Effect": "Allow",
+  "Action": [
+    "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole",
+    "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+    "iam:CreatePolicy", "iam:DeletePolicy"
+  ],
+  "Resource": [
+    "arn:aws:iam::*:role/rawtree-*",
+    "arn:aws:iam::*:policy/rawtree-*"
+  ]
+}
+```
+
+```json
+{
+  "Sid": "WafIngestion",
+  "Effect": "Allow",
+  "Action": [
+    "firehose:CreateDeliveryStream", "firehose:DeleteDeliveryStream",
+    "firehose:DescribeDeliveryStream", "firehose:UpdateDestination",
+    "firehose:TagDeliveryStream",
+    "wafv2:PutLoggingConfiguration", "wafv2:DeleteLoggingConfiguration",
+    "wafv2:GetLoggingConfiguration",
+    "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
+    "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
+    "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"
+  ],
+  "Resource": "*"
+}
+```
+
+Scope `Resource` to specific ARNs in production. The examples use `*` for simplicity.
+
 ## Important Notes
 
 - The Firehose delivery stream name must start with `aws-waf-logs-` (AWS requirement for WAF logging).
