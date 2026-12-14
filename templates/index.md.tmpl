@@ -11,6 +11,17 @@ Use the Tinybird RawTree provider to manage [RawTree](https://rawtree.com) resou
 
 New to the provider? [Start with the provider](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/guides/getting-started) shows the steps for a cluster that already exists and for a cluster that Terraform creates.
 
+## Supported sources
+
+| Source | Resource |
+|--------|----------|
+| AWS WAF logs | [`rawtree_waf_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/waf_ingestion) |
+| CloudFront access logs | [`rawtree_cloudfront_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/cloudfront_ingestion) |
+| Supabase Postgres (CDC) | [`rawtree_supabase_cdc_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/supabase_cdc_ingestion) |
+| Files in Amazon S3 | [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector), where RawTree has enabled S3 connectors |
+
+Kafka, NATS and PostgreSQL connectors are not yet supported. Terraform does not manage the [Splunk integration](https://rawtree.com/docs/integrations/splunk): enable it in the console.
+
 ## Credentials
 
 RawTree has two credential types. Each resource page tells which credential the resource needs.

@@ -96,6 +96,8 @@ Each resource creates the full pipeline into a RawTree table.
 | Supabase Postgres (CDC) | [`rawtree_supabase_cdc_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/supabase_cdc_ingestion) |
 | Files in Amazon S3 | [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector) |
 
+These are the supported sources. The S3 connector is available where RawTree has enabled S3 connectors. Kafka, NATS and PostgreSQL connectors are not yet supported. Terraform does not manage the [Splunk integration](https://rawtree.com/docs/integrations/splunk): enable it in the console.
+
 For example, AWS WAF logs:
 
 ```hcl

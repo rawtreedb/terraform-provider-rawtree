@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Docs: `rawtree_kafka_connector`, `rawtree_nats_connector` and `rawtree_postgres_connector` are marked as not supported. RawTree does not yet support these connectors for customers.
+- Docs: `rawtree_kafka_connector`, `rawtree_nats_connector` and `rawtree_postgres_connector` are marked as not supported. RawTree does not yet support these connectors for customers. The main page and the README list the supported sources.
 - Docs: corrections on the main page and on the pages of `rawtree_database`, `rawtree_federation_rule` and the three AWS ingestion resources. The lists of AWS permissions were not complete.
 
 ## 0.6.0 (2026-12-14)
