@@ -343,22 +343,33 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	applyItem(&plan, created)
-	// Save the ID before waiting, so a failed wait leaves a tainted resource instead of an orphan.
+	// The API has created the cluster. Keep its ID and configured protection even if polling fails.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	ready, err := r.waitReady(ctx, routeOf(created, dep), created.Id)
-	if err != nil {
-		// The cluster is tainted and has no data: let the replacement delete it.
-		plan.DeletionProtection = types.BoolValue(false)
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-		resp.Diagnostics.AddError("Error waiting for cluster to become ready", err.Error())
+	item := created
+	if !item.Status.Ready && item.Status.Phase != "error" {
+		item, err = r.waitReady(ctx, routeOf(created, dep), created.Id)
+	}
+	if clusterGone(err) {
+		resp.Diagnostics.AddError("Cluster disappeared during provisioning", err.Error())
 		return
 	}
-	applyItem(&plan, ready)
+	if err != nil {
+		// A create error taints the cluster and schedules replacement. A failed
+		// status check cannot tell us whether provisioning failed.
+		resp.Diagnostics.AddWarning("Cluster readiness unconfirmed",
+			fmt.Sprintf("RawTree created cluster %s. Terraform could not confirm readiness (%v). Check the cluster status before using it and run terraform plan to refresh it.", created.Id, err))
+		return
+	}
+	applyItem(&plan, item)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if item.Status.Phase == "error" {
+		resp.Diagnostics.AddError("Cluster provisioning failed",
+			fmt.Sprintf("Cluster %s reported an error. %s", item.Id, item.Status.Message.GetOrEmpty()))
+	}
 }
 
 func (r *ClusterResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -581,7 +592,7 @@ func (r *ClusterResource) get(ctx context.Context, dep *client.Deployment, id st
 	return client.Result("read cluster", gr.StatusCode(), gr.Body, gr.JSON200)
 }
 
-// waitReady polls the cluster until it is ready, fails or createTimeout passes.
+// waitReady returns the observed ready or error phase. An error means the outcome is unknown.
 func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment, id string) (*rawtree.ClusterItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
@@ -593,14 +604,8 @@ func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment,
 		case statusPending(err):
 		case err != nil:
 			return nil, err
-		case item.Status.Ready:
+		case item.Status.Ready || item.Status.Phase == "error":
 			return item, nil
-		case item.Status.Phase == "error":
-			msg := string(item.Status.Phase)
-			if m := client.Value(item.Status.Message); m != nil {
-				msg += ": " + *m
-			}
-			return nil, fmt.Errorf("cluster %s failed to provision (%s)", id, msg)
 		default:
 			phase = string(item.Status.Phase)
 		}

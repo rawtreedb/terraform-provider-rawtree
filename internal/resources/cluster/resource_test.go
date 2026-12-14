@@ -29,6 +29,7 @@ type fakeAPI struct {
 	polls    int
 	// snapshotLag makes the first status poll return the "snapshot not found" 404.
 	snapshotLag bool
+	expired     bool
 	deleted     bool
 }
 
@@ -80,6 +81,11 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 				return
 			}
 			f.polls++
+			if f.expired {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized","message":"Token expired."}`))
+				return
+			}
 			if f.snapshotLag && f.polls == 1 {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":"not_found","message":"Cluster status snapshot not found."}`))
@@ -142,6 +148,7 @@ func basePlan() ClusterModel {
 		MinSize:            types.StringValue("2:8"),
 		MaxSize:            types.StringValue("4:16"),
 		IdleTimeoutMinutes: types.Int64Value(60),
+		DeletionProtection: types.BoolValue(true),
 		ExternalID:         types.StringUnknown(),
 		ResourceTag:        types.StringUnknown(),
 		Status:             types.StringUnknown(),
@@ -191,6 +198,30 @@ func TestCreateWaitsUntilReady(t *testing.T) {
 	}
 }
 
+func TestCreateKeepsProtectedClusterAfterPollFailure(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeAPI(t)
+	f.expired = true
+	r := newTestResource(srv.URL)
+	create := fwresource.CreateResponse{State: emptyState()}
+	r.Create(ctx, fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &create)
+	if create.Diagnostics.HasError() || create.Diagnostics.WarningsCount() != 1 {
+		t.Fatalf("a failed observation must warn without tainting the cluster: %v", create.Diagnostics)
+	}
+	f.expired = false
+	read := fwresource.ReadResponse{State: create.State}
+	r.Read(ctx, fwresource.ReadRequest{State: create.State}, &read)
+	m := stateModel(t, read.State)
+	if read.Diagnostics.HasError() || m.ID.ValueString() != "c-1" || m.Status.ValueString() != "ready" || !m.DeletionProtection.ValueBool() {
+		t.Fatalf("expected the original protected cluster after refresh: %+v, %v", m, read.Diagnostics)
+	}
+	del := fwresource.DeleteResponse{State: read.State}
+	r.Delete(ctx, fwresource.DeleteRequest{State: read.State}, &del)
+	if !del.Diagnostics.HasError() || f.deleted {
+		t.Fatal("refresh must preserve deletion protection")
+	}
+}
+
 func TestCreateFailsOnErrorPhase(t *testing.T) {
 	pollInterval = time.Millisecond
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,8 +244,8 @@ func TestCreateFailsOnErrorPhase(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 	// The cluster ID is kept so Terraform taints the resource instead of orphaning it.
-	if m := stateModel(t, resp.State); m.ID.ValueString() != "c-1" {
-		t.Errorf("expected ID in state, got %+v", m)
+	if m := stateModel(t, resp.State); m.ID.ValueString() != "c-1" || !m.DeletionProtection.ValueBool() {
+		t.Errorf("expected ID and deletion protection in state, got %+v", m)
 	}
 }
 
