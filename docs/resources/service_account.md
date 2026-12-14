@@ -7,7 +7,7 @@ description: |-
 
 # rawtree_service_account (Resource)
 
-Manages a service account in the provider organization. A service account is a non-human identity: a [`rawtree_federation_rule`](federation_rule.md) can let a CI job or other workload act as it without a stored API key.
+Manages a service account in the provider organization. A service account is a non-human identity: a [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/federation_rule) can let a CI job or other workload act as it without a stored API key.
 
 The API has no update endpoint, so changing any argument replaces the service account (and gives it a new `id`).
 
@@ -26,7 +26,7 @@ resource "rawtree_service_account" "ci" {
 }
 ```
 
-See [`rawtree_federation_rule`](federation_rule.md) for a complete GitHub Actions example.
+See [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/federation_rule) for a complete GitHub Actions example.
 
 ## Schema
 

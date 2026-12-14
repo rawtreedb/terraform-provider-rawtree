@@ -7,6 +7,8 @@ description: |-
 
 # rawtree_postgres_connector (Resource)
 
+~> **Not supported at this time.** RawTree does not yet support PostgreSQL connectors for customers. Do not use this resource for production data. The supported connector is [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector).
+
 Manages a PostgreSQL connector in a cluster. The connector reads a publication through logical replication and writes each set of source tables into a Tinybird RawTree table (a destination).
 
 Secrets go in write-only attributes (`_wo`). Terraform never stores them in state or plan files. The API reads them only when it creates the connector.

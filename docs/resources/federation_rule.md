@@ -7,9 +7,9 @@ description: |-
 
 # rawtree_federation_rule (Resource)
 
-Manages a workload federation rule on a cluster. A rule lets a token from a [`rawtree_federation_issuer`](federation_issuer.md) act as a user or [`rawtree_service_account`](service_account.md) when the token matches one of the allowed audiences and every claim condition. The workload sends the rule `id` with its OIDC token to the token exchange (`https://api.rawtree.com/oauth/token`) and gets a short-lived Tinybird RawTree token. No RawTree API key is stored in the workload. See the [authentication documentation](https://rawtree.com/docs/reference/authentication).
+Manages a workload federation rule on a cluster. A rule lets a token from a [`rawtree_federation_issuer`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/federation_issuer) act as a user or [`rawtree_service_account`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/service_account) when the token matches one of the allowed audiences and every claim condition. The workload sends the rule `id` with its OIDC token to the token exchange (`https://api.rawtree.com/oauth/token`) and gets a short-lived Tinybird RawTree token. No RawTree API key is stored in the workload. See the [authentication documentation](https://rawtree.com/docs/reference/authentication).
 
-All arguments except `cluster` can be changed in place.
+All arguments except `cluster`, `principal_type` and `principal_id` can be changed in place.
 
 Requires the provider `access_token`, `organization` and a cluster, and organization administrator rights.
 

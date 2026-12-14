@@ -7,7 +7,7 @@ description: |-
 
 # rawtree_database (Resource)
 
-Manages a Tinybird RawTree database in the provider cluster. Every attribute forces a new database: changing one deletes the database and its tables, then creates a new one.
+Manages a Tinybird RawTree database in the provider cluster. A change to the name or to a value in `s3_storage` forces a new database: it deletes the database and its tables, then creates a new one.
 
 Create fails if a database with the same name already exists. Import it instead.
 
@@ -42,7 +42,7 @@ resource "rawtree_database" "byob" {
 
 ### Optional
 
-- `s3_storage` (Attributes) - Customer-owned S3 storage. Tables in the database inherit it. Omit to use the cluster default storage. Changing this forces a new resource.
+- `s3_storage` (Attributes) - Customer-owned S3 storage. Tables in the database inherit it. Omit to use the cluster default storage. A change to a value in it forces a new resource.
   - `data_bucket` (String, Required) - S3 bucket for table data.
   - `data_path` (String) - Path prefix in the data bucket.
   - `backups_bucket` (String, Required) - S3 bucket for backups.

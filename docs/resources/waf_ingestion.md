@@ -92,7 +92,7 @@ All resources are tagged with `managed-by: terraform-provider-rawtree`.
 
 ## S3 Backup and Failed Deliveries
 
-The S3 backup bucket is mandatory -- Firehose requires an S3 destination for every HTTP endpoint delivery stream. When Firehose cannot deliver records to the RawTree API (after exhausting retries with exponential backoff), it writes the failed WAF log records to the backup bucket under `firehose-failures/YYYY/MM/DD/HH/`.
+The S3 backup bucket is mandatory -- Firehose requires an S3 destination for every HTTP endpoint delivery stream. When Firehose cannot deliver records to the RawTree API (after exhausting retries with exponential backoff), it writes the failed WAF log records to the backup bucket.
 
 - **`FailedDataOnly` (default)**: Only records that failed delivery after all retries are written to S3. Use this to minimize storage costs while keeping a safety net.
 - **`AllData`**: Every record is backed up to S3 regardless of delivery success. Use this for audit or compliance requirements.
@@ -131,6 +131,7 @@ The AWS credentials that run Terraform need these two statements. The first is f
     "firehose:TagDeliveryStream",
     "wafv2:PutLoggingConfiguration", "wafv2:DeleteLoggingConfiguration",
     "wafv2:GetLoggingConfiguration",
+    "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy", "logs:DeleteLogGroup",
     "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
     "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
     "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"

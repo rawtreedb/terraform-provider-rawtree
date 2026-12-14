@@ -94,10 +94,9 @@ Each resource creates the full pipeline into a RawTree table.
 | AWS WAF logs | [`rawtree_waf_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/waf_ingestion) |
 | CloudFront access logs | [`rawtree_cloudfront_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/cloudfront_ingestion) |
 | Supabase Postgres (CDC) | [`rawtree_supabase_cdc_ingestion`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/supabase_cdc_ingestion) |
-| Kafka | [`rawtree_kafka_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/kafka_connector) |
-| NATS | [`rawtree_nats_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/nats_connector) |
-| PostgreSQL | [`rawtree_postgres_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/postgres_connector) |
 | Files in Amazon S3 | [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector) |
+
+These are the supported sources. The S3 connector is available where RawTree has enabled S3 connectors. Kafka, NATS and PostgreSQL connectors are not yet supported. Terraform does not manage the [Splunk integration](https://rawtree.com/docs/integrations/splunk): enable it in the console.
 
 For example, AWS WAF logs:
 
@@ -109,7 +108,7 @@ resource "rawtree_waf_ingestion" "waf_logs" {
 }
 ```
 
-The WAF, CloudFront and Supabase resources also need AWS credentials. The S3 connector needs an IAM role in your AWS account. Each page lists the permissions. The connectors need a user access token and not an API key, so run them from a workstation and not in CI.
+The WAF, CloudFront and Supabase resources also need AWS credentials. The S3 connector needs an IAM role in your AWS account. Each page lists the permissions. The S3 connector also needs a user access token and not an API key, so run it from a workstation and not in CI.
 
 ## Usage
 

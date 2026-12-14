@@ -74,7 +74,7 @@ resource "rawtree_cloudfront_ingestion" "logs" {
 ### Optional
 
 - `sampling_rate` (Number) - Percentage of requests to log. Valid range: 1-100. Default: `100`.
-- `fields` (Set of String) - CloudFront real-time log fields to include. Defaults to all ~40 available fields.
+- `fields` (List of String) - CloudFront real-time log fields to include, in the CloudFront canonical order. Defaults to 20 recommended fields.
 - `buffering_size` (Number) - Firehose buffer size in MB before delivery. Valid range: 1-64. Default: `5`.
 - `buffering_interval` (Number) - Firehose buffer interval in seconds before delivery. Valid range: 60-900. Default: `300`.
 - `s3_backup_mode` (String) - S3 backup mode. Valid values: `FailedDataOnly`, `AllData`. Default: `FailedDataOnly`.
@@ -135,6 +135,7 @@ The AWS credentials that run Terraform need these two statements. The first is f
     "cloudfront:CreateRealtimeLogConfig", "cloudfront:DeleteRealtimeLogConfig",
     "cloudfront:GetRealtimeLogConfig", "cloudfront:UpdateRealtimeLogConfig",
     "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution",
+    "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutRetentionPolicy", "logs:DeleteLogGroup",
     "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
     "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
     "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"
