@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -240,9 +241,16 @@ func (r *Resource[M, P]) Create(ctx context.Context, req resource.CreateRequest,
 	var item *rawtree.ConnectorItem
 	sdk, route, err := r.client.ClusterClient(ctx, base.Cluster.ValueString())
 	if err == nil {
-		var cr *rawtree.ConnectorsCreateResp
-		if cr, err = sdk.ConnectorsCreateWithResponse(ctx, nil, body, route); err == nil {
-			item, err = client.Result("create connector", cr.StatusCode(), cr.Body, cr.JSON201)
+		// A new IAM role of an S3 connector can need some time before AWS accepts it.
+		for deadline := time.Now().Add(iamWait); ; {
+			var cr *rawtree.ConnectorsCreateResp
+			if cr, err = sdk.ConnectorsCreateWithResponse(ctx, nil, body, route); err == nil {
+				item, err = client.Result("create connector", cr.StatusCode(), cr.Body, cr.JSON201)
+			}
+			if err == nil || !strings.Contains(err.Error(), iamPropagation) || time.Now().After(deadline) || ctx.Err() != nil {
+				break
+			}
+			time.Sleep(iamRetry)
 		}
 	}
 	if err != nil {
@@ -346,10 +354,17 @@ func (r *Resource[M, P]) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 	base := P(&state).base()
 	sdk, route, err := r.client.ClusterClient(ctx, base.Cluster.ValueString())
-	if err == nil {
+	// An S3 connector stops its imports before the API deletes it, and the API
+	// returns 503 until then. Another DELETE is safe: it repeats the same work.
+	for deadline := time.Now().Add(deleteWait); err == nil; {
 		var dr *http.Response
 		dr, err = sdk.ConnectorsDelete(ctx, base.ID.ValueString(), nil, route)
 		err = client.Discard("delete connector", dr, err)
+		if !client.IsAPIError(err, http.StatusServiceUnavailable, connectorDeleting) || time.Now().After(deadline) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(iamRetry)
+		err = nil
 	}
 	if err != nil && !client.IsAPIError(err, http.StatusNotFound, connectorNotFound) {
 		resp.Diagnostics.AddError("Error deleting connector", err.Error())
@@ -366,6 +381,16 @@ func (r *Resource[M, P]) ImportState(ctx context.Context, req resource.ImportSta
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("cluster"), cluster)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
+
+// iamPropagation is in the API hint of each S3 access error that a new IAM role or policy can cause.
+const iamPropagation = "IAM changes can take a few seconds to propagate"
+
+// The create retries the IAM errors every iamRetry, for at most iamWait. The
+// delete of an S3 connector retries for at most deleteWait.
+var iamWait, deleteWait, iamRetry = 2 * time.Minute, 10 * time.Minute, 5 * time.Second
+
+// connectorDeleting is the API message while an S3 connector stops its imports.
+const connectorDeleting = "The S3 connector is deleting."
 
 // connectorNotFound is the API message for a missing connector.
 const connectorNotFound = "Connector not found."

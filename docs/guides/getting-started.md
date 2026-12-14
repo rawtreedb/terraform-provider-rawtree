@@ -21,7 +21,7 @@ terraform {
   required_providers {
     rawtree = {
       source  = "rawtreedb/rawtree"
-      version = "~> 0.4"
+      version = "~> 0.6"
     }
   }
 }

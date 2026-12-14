@@ -21,7 +21,7 @@ terraform {
   required_providers {
     rawtree = {
       source  = "rawtreedb/rawtree"
-      version = "~> 0.5"
+      version = "~> 0.6"
     }
   }
 }
@@ -95,6 +95,7 @@ Each resource creates the full pipeline into a RawTree table.
 | Kafka | [`rawtree_kafka_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/kafka_connector) |
 | NATS | [`rawtree_nats_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/nats_connector) |
 | PostgreSQL | [`rawtree_postgres_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/postgres_connector) |
+| Files in Amazon S3 | [`rawtree_s3_connector`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/s3_connector) |
 
 For example, AWS WAF logs:
 
@@ -106,7 +107,7 @@ resource "rawtree_waf_ingestion" "waf_logs" {
 }
 ```
 
-The three AWS resources also need AWS credentials. Each page lists the permissions. The three connectors need a user access token and not an API key, so run them from a workstation and not in CI.
+The three AWS resources also need AWS credentials. Each page lists the permissions. The connectors need a user access token and not an API key, so run them from a workstation and not in CI.
 
 ## Usage
 
