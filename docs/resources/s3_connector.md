@@ -11,7 +11,7 @@ Manages an S3 connector in a cluster. The connector reads the new files that mat
 
 RawTree reads the bucket with an IAM role in your AWS account. The connector has no secrets: RawTree assumes the role with the external ID of your organization. Use the data source [`rawtree_s3_connector_aws_policies`](../data-sources/s3_connector_aws_policies.md) to get the trust policy, the access policy and the tags of the role. The bucket must be in the AWS region of the cluster deployment.
 
-The API does not check the role or the bucket when it creates the connector. If RawTree cannot assume the role, the connector does not load files.
+When it creates the connector, the API assumes the role and reads the bucket. The bucket must belong to the AWS account of the role. A new role can need some seconds before AWS accepts it, so the provider tries the create again for up to 2 minutes when the API reports an IAM error.
 
 Only `name` and `status` can change in place. Terraform refuses a plan that changes the settings or the destination: such a change needs a new connector. To make the change, destroy the connector and create it again.
 

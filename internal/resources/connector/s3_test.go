@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
@@ -129,5 +130,24 @@ func TestS3ModifyPlanAllowsRenameRefusesBucket(t *testing.T) {
 	}
 	if !run(func(m *S3Model) { m.BucketURI = types.StringValue("s3://other/*.csv") }).Diagnostics.HasError() {
 		t.Error("a change of the bucket must fail the plan")
+	}
+}
+
+func TestCreateRetriesIAMPropagation(t *testing.T) {
+	calls, url := newFakeAPI(t, s3Item, http.StatusOK)
+	h := newHarness[S3Model](t, NewS3Resource(), url)
+	iamRetry, failCreates = 0, 2
+	t.Cleanup(func() { iamRetry, failCreates = 5*time.Second, 0 })
+	if m := h.create(s3Plan(), s3Plan()); m.ID.ValueString() != "conn-1" || len(*calls) != 3 {
+		t.Errorf("expected 3 creates, got %d calls", len(*calls))
+	}
+
+	// After iamWait, the error goes to the user.
+	iamWait, failCreates = 0, 1
+	t.Cleanup(func() { iamWait = 2 * time.Minute })
+	resp := fwresource.CreateResponse{State: h.empty()}
+	h.r.Create(context.Background(), fwresource.CreateRequest{Plan: tfsdk.Plan(h.state(s3Plan())), Config: tfsdk.Config(h.state(s3Plan()))}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("expected the IAM error after the wait")
 	}
 }
