@@ -79,6 +79,8 @@ curl -G "https://api.rawtree.com/v1/query" \
 
 The response has one row for each action. Your data is in RawTree.
 
+To use a query result in Terraform, see the [`rawtree_query`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/data-sources/query) data source.
+
 ### Clean up
 
 `terraform destroy` removes the table and the database, with the rows.
@@ -107,7 +109,7 @@ resource "rawtree_waf_ingestion" "waf_logs" {
 }
 ```
 
-The three AWS resources also need AWS credentials. Each page lists the permissions. The connectors need a user access token and not an API key, so run them from a workstation and not in CI.
+The WAF, CloudFront and Supabase resources also need AWS credentials. The S3 connector needs an IAM role in your AWS account. Each page lists the permissions. The connectors need a user access token and not an API key, so run them from a workstation and not in CI.
 
 ## Usage
 

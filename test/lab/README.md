@@ -1,8 +1,8 @@
-# Rawtree Ingestion Lab
+# RawTree Ingestion Lab
 
 Single CloudFront distribution with WAF + real-time logs enabled. Every request
 generates both WAF log records and CloudFront real-time log records, ingested
-into separate Rawtree tables via two independent Firehose pipelines.
+into separate RawTree tables via two independent Firehose pipelines.
 
 ## Architecture
 
@@ -19,17 +19,17 @@ into separate Rawtree tables via two independent Firehose pipelines.
   (DirectPut)                     |
        |                          v
        v                       Firehose
-  Rawtree API              (KinesisSource)
+  RawTree API              (KinesisSource)
   (waf_logs)                      |
                                   v
-                             Rawtree API
+                             RawTree API
                           (cloudfront_logs)
 ```
 
 ## Prerequisites
 
 - AWS credentials configured (`aws configure` or env vars)
-- Rawtree account with an API key
+- RawTree account with an API key
 - Provider binary built (see below)
 - `~/.terraformrc` with dev_overrides pointing to the repo root
 
@@ -40,7 +40,7 @@ into separate Rawtree tables via two independent Firehose pipelines.
 cd /path/to/terraform-provider-rawtree
 go build -o . .
 
-# 2. Set Rawtree credentials (provider reads these from env)
+# 2. Set RawTree credentials (provider reads these from env)
 export RAWTREE_API_KEY="rt_..."
 export RAWTREE_DATABASE="my_database"  # optional, defaults to the API key database
 
@@ -72,8 +72,8 @@ This creates:
 - S3 origin bucket with sample content
 - CloudFront distribution with WAF attached
 - WAFv2 Web ACL with 8 managed + 2 custom rules
-- `rawtree_waf_ingestion` pipeline (WAF -> Firehose -> Rawtree)
-- `rawtree_cloudfront_ingestion` pipeline (CF -> Kinesis -> Firehose -> Rawtree)
+- `rawtree_waf_ingestion` pipeline (WAF -> Firehose -> RawTree)
+- `rawtree_cloudfront_ingestion` pipeline (CF -> Kinesis -> Firehose -> RawTree)
 
 ## Generate Traffic
 
