@@ -151,3 +151,17 @@ func TestCreateRetriesIAMPropagation(t *testing.T) {
 		t.Error("expected the IAM error after the wait")
 	}
 }
+
+func TestDeleteWaitsForS3Retirement(t *testing.T) {
+	calls, url := newFakeAPI(t, s3Item, http.StatusOK)
+	h := newHarness[S3Model](t, NewS3Resource(), url)
+	saved := h.create(s3Plan(), s3Plan())
+	*calls = nil
+	iamRetry, pendingDeletes = 0, 2
+	t.Cleanup(func() { iamRetry, pendingDeletes = 5*time.Second, 0 })
+	resp := fwresource.DeleteResponse{State: h.state(saved)}
+	h.r.Delete(context.Background(), fwresource.DeleteRequest{State: h.state(saved)}, &resp)
+	if resp.Diagnostics.HasError() || len(*calls) != 3 {
+		t.Errorf("expected 3 deletes and no error, got %d calls, %v", len(*calls), resp.Diagnostics)
+	}
+}

@@ -13,6 +13,8 @@ RawTree reads the bucket with an IAM role in your AWS account. The connector has
 
 When it creates the connector, the API assumes the role and reads the bucket. The bucket must belong to the AWS account of the role. A new role can need some seconds before AWS accepts it, so the provider tries the create again for up to 2 minutes when the API reports an IAM error.
 
+A delete stops the imports of the connector first, and the provider waits for up to 10 minutes until the API deletes the connector. Data that the connector imported stays in the table.
+
 Only `name` and `status` can change in place. Terraform refuses a plan that changes the settings or the destination: such a change needs a new connector. To make the change, destroy the connector and create it again.
 
 Requires the provider `access_token` and `organization`. API keys (`rt_...`) cannot manage connectors.
