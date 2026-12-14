@@ -104,6 +104,47 @@ resource "rawtree_cloudfront_ingestion" "logs" {
 | Firehose Delivery Stream | `rawtree-cf-{name}` | Buffers and delivers logs to RawTree HTTP endpoint |
 | Real-Time Log Config | `rawtree-cf-{name}` | CloudFront logging configuration |
 
+## Required AWS Permissions
+
+The AWS credentials that run Terraform need these two statements. The first is for the IAM roles and policies of the pipeline.
+
+```json
+{
+  "Sid": "IAMRolesAndPolicies",
+  "Effect": "Allow",
+  "Action": [
+    "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole",
+    "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+    "iam:CreatePolicy", "iam:DeletePolicy"
+  ],
+  "Resource": [
+    "arn:aws:iam::*:role/rawtree-*",
+    "arn:aws:iam::*:policy/rawtree-*"
+  ]
+}
+```
+
+```json
+{
+  "Sid": "CloudFrontIngestion",
+  "Effect": "Allow",
+  "Action": [
+    "kinesis:CreateStream", "kinesis:DeleteStream", "kinesis:DescribeStreamSummary",
+    "firehose:CreateDeliveryStream", "firehose:DeleteDeliveryStream",
+    "firehose:DescribeDeliveryStream", "firehose:UpdateDestination",
+    "cloudfront:CreateRealtimeLogConfig", "cloudfront:DeleteRealtimeLogConfig",
+    "cloudfront:GetRealtimeLogConfig", "cloudfront:UpdateRealtimeLogConfig",
+    "cloudfront:GetDistributionConfig", "cloudfront:UpdateDistribution",
+    "s3:CreateBucket", "s3:DeleteBucket", "s3:HeadBucket",
+    "s3:PutBucketLifecycleConfiguration", "s3:PutBucketTagging",
+    "s3:ListBucket", "s3:DeleteObject", "s3:ListBucketMultipartUploads"
+  ],
+  "Resource": "*"
+}
+```
+
+Scope `Resource` to specific ARNs in production. The examples use `*` for simplicity.
+
 ## Important Notes
 
 - **Distribution attachment**: The resource modifies the distribution's default cache behavior to attach the real-time log config. If you manage the distribution with `aws_cloudfront_distribution`, add `lifecycle { ignore_changes = [default_cache_behavior[0].realtime_log_config_arn] }` to avoid conflicts.

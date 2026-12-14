@@ -43,6 +43,10 @@ const (
   "settings": {"servers": "nats://nats.example.com:4222", "auth": {"strategy": "nkey", "nkey": "UABC"}, "batch": {"max_events": 1000, "timeout_secs": 1.0}}`
 )
 
+// failCreates is the number of creates that the fake API refuses with an IAM
+// error, and pendingDeletes the number of deletes that it answers with 503.
+var failCreates, pendingDeletes int
+
 func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
 	calls := &[]call{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +69,12 @@ func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
 		status, revision := "active", 1
 		switch c.key {
 		case "POST /v1/connectors":
+			if failCreates > 0 {
+				failCreates--
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"error":"unprocessable_entity","message":"RawTree could not assume the IAM role.","hint":"IAM changes can take a few seconds to propagate."}`))
+				return
+			}
 			w.WriteHeader(http.StatusCreated)
 		case "PATCH /v1/connectors/conn-1":
 			revision = 2
@@ -78,7 +88,16 @@ func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
 				return
 			}
 		case "DELETE /v1/connectors/conn-1":
+			if pendingDeletes > 0 {
+				pendingDeletes--
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":"service_unavailable","message":"The S3 connector is deleting."}`))
+				return
+			}
 			_, _ = w.Write([]byte(`{"deleted":true}`))
+			return
+		case "POST /v1/connectors/s3/aws-iam-policies":
+			_, _ = w.Write([]byte(s3Policies))
 			return
 		default:
 			t.Errorf("unexpected request %s", c.key)
