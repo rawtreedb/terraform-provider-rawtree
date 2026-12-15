@@ -275,12 +275,32 @@ func (r *ClusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPla
 		reject(region)
 		return
 	}
-	planned, err := r.region(ctx, plannedRegion.ValueString())
+	regions, err := r.client.Regions(ctx)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(region, "Cannot list cluster regions", err.Error())
+		return
+	}
+	planned, err := pickRegion(regions, plannedRegion.ValueString(), r.client.Organization)
 	if err != nil {
 		resp.Diagnostics.AddAttributeError(region, "Cannot resolve cluster region", err.Error())
 		return
 	}
-	current, err := r.region(ctx, currentRegion.ValueString())
+	// A stored alias can become ambiguous when another deployment opens.
+	// Use the cluster's recorded placement instead of resolving that alias again.
+	if uuid.Validate(currentRegion.ValueString()) == nil {
+		if planned.ID != currentRegion.ValueString() {
+			reject(region)
+		}
+		return
+	}
+	if !old["deployment_id"].IsNull() && !old["cloud_region"].IsNull() {
+		dep := planned.Deployment()
+		if dep == nil || !old["deployment_id"].Equal(types.StringValue(dep.ID)) || !old["cloud_region"].Equal(types.StringValue(dep.Region)) {
+			reject(region)
+		}
+		return
+	}
+	current, err := pickRegion(regions, currentRegion.ValueString(), r.client.Organization)
 	if err != nil {
 		resp.Diagnostics.AddAttributeError(region, "Cannot resolve current cluster region", err.Error())
 		return

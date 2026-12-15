@@ -19,14 +19,18 @@ import (
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
 
-const testRegionID = "6f1c1f7e-0000-4000-8000-000000000001"
+const (
+	testRegionID  = "6f1c1f7e-0000-4000-8000-000000000001"
+	otherRegionID = "6f1c1f7e-0000-4000-8000-000000000002"
+)
 
 type fakeAPI struct {
-	mu       sync.Mutex
-	requests []string
-	bodies   map[string]map[string]any
-	headers  map[string]string
-	polls    int
+	mu           sync.Mutex
+	requests     []string
+	bodies       map[string]map[string]any
+	headers      map[string]string
+	polls        int
+	sharedRegion bool
 	// snapshotLag makes the first status poll return the "snapshot not found" 404.
 	snapshotLag bool
 	expired     bool
@@ -68,10 +72,14 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 		case "GET /v1/organizations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []any{map[string]any{"organization_id": "0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11", "name": "acme"}}})
 		case "GET /v1/regions":
+			otherCloud := "us-east-1"
+			if f.sharedRegion {
+				otherCloud = "eu-west-1"
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"regions": []any{map[string]any{
 				"id": testRegionID, "name": "Ireland", "cloud_region": "eu-west-1", "deployment_id": "abcd1234", "enabled": true,
 			}, map[string]any{
-				"id": "6f1c1f7e-0000-4000-8000-000000000002", "name": "Virginia", "cloud_region": "us-east-1", "deployment_id": "abcd1235", "enabled": true,
+				"id": otherRegionID, "name": "Secondary", "cloud_region": otherCloud, "deployment_id": "abcd1235", "enabled": true,
 			}}})
 		case "GET /v1/clusters":
 			_ = json.NewEncoder(w).Encode(map[string]any{"clusters": []any{item}})
@@ -416,6 +424,19 @@ func TestClusterPlanRejectsImmutableChanges(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestClusterPlanResolvesStoredAliasByDeployment(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.sharedRegion = true
+	r := newTestResource(srv.URL)
+	state := createdState()
+	state.RegionID = types.StringValue("eu-west-1")
+	plan := state
+	plan.RegionID = types.StringValue(testRegionID)
+	checkClusterPlan(t, r, state, plan, "")
+	plan.RegionID = types.StringValue(otherRegionID)
+	checkClusterPlan(t, r, state, plan, "region_id")
 }
 
 func TestClusterPlanAllowsSupportedChanges(t *testing.T) {
