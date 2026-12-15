@@ -7,13 +7,11 @@ description: |-
 
 # rawtree_cluster (Resource)
 
-Manages a dedicated cluster in the provider organization. The create request goes to the deployment of the chosen region, and Terraform then waits until the cluster reports ready (up to 30 minutes). If Terraform loses access to the status endpoint or the wait times out, it keeps the cluster ID and warns that readiness is unconfirmed. Verify the cluster is ready before using it. Renew expired credentials and run `terraform plan` to refresh its status. A confirmed `error` phase fails the apply. Both outcomes preserve `deletion_protection`.
+Manages a dedicated cluster in the provider organization. The create request goes to the deployment of the chosen region, and Terraform then waits until the cluster reports ready (up to 30 minutes). If Terraform loses access to the status endpoint or the wait times out, it keeps the cluster ID and warns that readiness is unconfirmed. Verify the cluster is ready before using it. Renew expired credentials and run `terraform plan` to refresh its status. A confirmed `error` phase fails the apply.
 
-~> **Upgrading after a failed create?** Earlier versions could mark the cluster as tainted and disable deletion protection in state. Check the cluster ID and status before applying a replacement. If the cluster is healthy and matches your configuration, run `terraform untaint rawtree_cluster.analytics` using your resource address, then review the plan to restore protection.
+~> **Breaking change for upgrades from v0.6.1 and earlier.** Remove `deletion_protection` from your configuration. The provider no longer blocks deletion by default. To block planned deletion and replacement, add the Terraform `lifecycle` rule shown below. Review `terraform plan` before applying, especially if a previous create failed.
 
 The RawTree API lets you change `name` and `idle_timeout_minutes` on an existing cluster. If you change the region, replica count, sizes, S3 storage settings, `external_id` or `resource_tag`, `terraform plan` reports an error. If Terraform learns a value only during apply, the provider checks it then, before updating the cluster. For example, changing `replicas` from 2 to 3 leaves the original cluster untouched. To use different settings, define a separate cluster and migrate your data.
-
-Terraform stores `deletion_protection` in state. It defaults to `true` and blocks deletion and replacement through Terraform. Setting it to `false` does not allow changes to immutable settings. To delete a cluster and its data, first apply only the change to `deletion_protection`, then review the destroy plan. RawTree removes the infrastructure asynchronously.
 
 The cluster pauses automatically after `idle_timeout_minutes` of inactivity. This resource does not manage manual stops or resumes.
 
@@ -33,6 +31,18 @@ resource "rawtree_cluster" "analytics" {
   idle_timeout_minutes = 0
 }
 ```
+
+### Optional protection against deletion
+
+To make Terraform reject plans that delete or replace the cluster, add this block inside `resource "rawtree_cluster" "analytics"`.
+
+```hcl
+lifecycle {
+  prevent_destroy = true
+}
+```
+
+[Terraform only enforces this rule while the resource block is present](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy). Removing the entire block also removes the rule and can delete the cluster on the next apply. The rule has no effect on other RawTree clients. Deletion destroys the cluster data. RawTree removes the infrastructure asynchronously.
 
 ### Customer-owned S3 storage
 
@@ -65,7 +75,6 @@ resource "rawtree_cluster" "byo_s3" {
 
 - `max_size` (String) - Maximum autoscaling size per replica as `CPU_CORES:MEMORY_GIB`. Defaults to `min_size`. Fixed at creation.
 - `idle_timeout_minutes` (Number) - Minutes without activity before the cluster pauses: `0` disables idling, else 15 to 43200 (30 days). Defaults to the API default. Can be changed in place.
-- `deletion_protection` (Boolean) - When `true` (the default), Terraform refuses to delete the cluster. This also blocks a replacement. A refused `terraform destroy` still removes the outputs of the configuration from the state; the next `terraform apply` restores them.
 - `s3_storage` (Object) - Customer-owned S3 storage. Omit for RawTree-managed storage. Requires `external_id`. Fixed at creation.
   - `data_bucket` (String, Required) - Bucket for cluster data.
   - `data_path` (String) - Path prefix in the data bucket. Default `""`.
@@ -90,12 +99,11 @@ resource "rawtree_cluster" "byo_s3" {
 
 ## Recover a failed cluster
 
-When RawTree reports a provisioning error, Terraform marks the cluster as tainted and plans to replace it. A protected cluster blocks that replacement. Terraform must update the existing cluster in place before it can delete it.
+If RawTree reports a provisioning error, Terraform marks the cluster as tainted and can replace it on the next apply. Older provider versions could also mark a healthy cluster as tainted after a failed status check.
 
 1. Run `terraform state show rawtree_cluster.analytics` and verify the cluster ID and status in RawTree. Use your own resource address throughout.
-2. If Terraform marked the cluster as tainted, run `terraform untaint rawtree_cluster.analytics`. This clears the replacement request. It does not repair the cluster. If the cluster is healthy, keep protection enabled, review `terraform plan`, and stop here.
-3. **Only if you intend to delete the failed cluster and all its data**, set `deletion_protection = false` in the configuration. Run `terraform apply` and approve only an in-place change to that setting. Stop if the plan includes any deletion or replacement.
-4. To retry with the same cluster settings, fix the provisioning problem and restore `deletion_protection = true` in the configuration. Run `terraform apply -replace=rawtree_cluster.analytics` and review the plan before approving. The new cluster will have deletion protection enabled.
+2. If the cluster is healthy and Terraform marked it as tainted, run `terraform untaint rawtree_cluster.analytics`. This clears the replacement request. It does not repair the cluster.
+3. Review `terraform plan`. If it proposes a replacement, stop unless you intend to delete the cluster and its data.
 
 ## Import
 
@@ -105,4 +113,4 @@ Import with the cluster ID:
 terraform import rawtree_cluster.analytics 8b6f0c1e-0000-4000-8000-000000000001
 ```
 
-`region_id`, `replicas` and the sizes are filled from the API. `s3_storage.role_arn` is not returned by the API, so set it in the configuration. The first apply stores it in state. An imported cluster is protected from deletion until you apply `deletion_protection = false`.
+`region_id`, `replicas` and the sizes are filled from the API. `s3_storage.role_arn` is not returned by the API, so set it in the configuration. The first apply stores it in state.

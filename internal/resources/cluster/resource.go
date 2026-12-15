@@ -18,7 +18,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -59,7 +58,6 @@ type ClusterModel struct {
 	MinSize            types.String    `tfsdk:"min_size"`
 	MaxSize            types.String    `tfsdk:"max_size"`
 	IdleTimeoutMinutes types.Int64     `tfsdk:"idle_timeout_minutes"`
-	DeletionProtection types.Bool      `tfsdk:"deletion_protection"`
 	S3Storage          *S3StorageModel `tfsdk:"s3_storage"`
 	ExternalID         types.String    `tfsdk:"external_id"`
 	ResourceTag        types.String    `tfsdk:"resource_tag"`
@@ -127,12 +125,6 @@ func resourceSchema() schema.Schema {
 				Computed:      true,
 				Validators:    []validator.Int64{int64validator.Any(int64validator.OneOf(0), int64validator.Between(15, 43200))},
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-			},
-			"deletion_protection": schema.BoolAttribute{
-				Description: "When true (the default), Terraform refuses to delete the cluster. This also blocks a replacement. Set it to false and apply before you destroy the cluster.",
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(true),
 			},
 			"s3_storage": schema.SingleNestedAttribute{
 				Description: "Customer-owned S3 storage. Omit for RawTree-managed storage. Requires external_id. Storage settings cannot change after creation.",
@@ -371,7 +363,7 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	applyItem(&plan, created)
-	// The API has created the cluster. Keep its ID and configured protection even if polling fails.
+	// The API has created the cluster. Keep its ID even if polling fails.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -395,11 +387,8 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 	applyItem(&plan, item)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if item.Status.Phase == "error" {
-		detail := fmt.Sprintf("Cluster %s reported an error. %s", item.Id, item.Status.Message.GetOrEmpty())
-		if plan.DeletionProtection.ValueBool() {
-			detail += "\n\n" + protectedClusterRecovery
-		}
-		resp.Diagnostics.AddError("Cluster provisioning failed", detail)
+		resp.Diagnostics.AddError("Cluster provisioning failed",
+			fmt.Sprintf("Cluster %s reported an error. %s\n\nTerraform may replace this cluster on the next apply. Verify its status in RawTree and review the plan before retrying.", item.Id, item.Status.Message.GetOrEmpty()))
 	}
 }
 
@@ -485,23 +474,10 @@ func (r *ClusterResource) Update(ctx context.Context, req resource.UpdateRequest
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-const protectedClusterRecovery = "Deletion destroys all cluster data. Verify the cluster ID and status in RawTree before proceeding. " +
-	"If Terraform marked the cluster as tainted, run `terraform untaint ADDRESS` first so Terraform can update it in place. " +
-	"To allow deletion, set `deletion_protection = false` and apply only that change. " +
-	"For replacement, restore `deletion_protection = true` in the configuration and run `terraform apply -replace=ADDRESS`. " +
-	"Use the Terraform resource address for ADDRESS."
-
 func (r *ClusterResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state ClusterModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	// Null (an import that was not applied) counts as protected.
-	if state.DeletionProtection.IsNull() || state.DeletionProtection.ValueBool() {
-		resp.Diagnostics.AddAttributeError(path.Root("deletion_protection"), "Cluster is protected from deletion",
-			fmt.Sprintf("Cluster %s is protected. %s", state.ID.ValueString(), protectedClusterRecovery))
 		return
 	}
 

@@ -153,7 +153,6 @@ func basePlan() ClusterModel {
 		MinSize:            types.StringValue("2:8"),
 		MaxSize:            types.StringValue("4:16"),
 		IdleTimeoutMinutes: types.Int64Value(60),
-		DeletionProtection: types.BoolValue(true),
 		ExternalID:         types.StringUnknown(),
 		ResourceTag:        types.StringUnknown(),
 		Status:             types.StringUnknown(),
@@ -203,7 +202,7 @@ func TestCreateWaitsUntilReady(t *testing.T) {
 	}
 }
 
-func TestCreateKeepsProtectedClusterAfterPollFailure(t *testing.T) {
+func TestCreateKeepsClusterAfterPollFailure(t *testing.T) {
 	ctx := context.Background()
 	f, srv := newFakeAPI(t)
 	f.expired = true
@@ -217,17 +216,12 @@ func TestCreateKeepsProtectedClusterAfterPollFailure(t *testing.T) {
 	read := fwresource.ReadResponse{State: create.State}
 	r.Read(ctx, fwresource.ReadRequest{State: create.State}, &read)
 	m := stateModel(t, read.State)
-	if read.Diagnostics.HasError() || m.ID.ValueString() != "c-1" || m.Status.ValueString() != "ready" || !m.DeletionProtection.ValueBool() {
-		t.Fatalf("expected the original protected cluster after refresh: %+v, %v", m, read.Diagnostics)
-	}
-	del := fwresource.DeleteResponse{State: read.State}
-	r.Delete(ctx, fwresource.DeleteRequest{State: read.State}, &del)
-	if !del.Diagnostics.HasError() || f.deleted {
-		t.Fatal("refresh must preserve deletion protection")
+	if read.Diagnostics.HasError() || m.ID.ValueString() != "c-1" || m.Status.ValueString() != "ready" {
+		t.Fatalf("expected the original cluster after refresh: %+v, %v", m, read.Diagnostics)
 	}
 }
 
-func TestRecoverProtectedClusterAfterProvisioningError(t *testing.T) {
+func TestCreateKeepsIDOnProvisioningError(t *testing.T) {
 	ctx := context.Background()
 	f, srv := newFakeAPI(t)
 	f.failed = true
@@ -238,41 +232,18 @@ func TestRecoverProtectedClusterAfterProvisioningError(t *testing.T) {
 		t.Fatalf("expected provisioning error: %v", create.Diagnostics)
 	}
 	m := stateModel(t, create.State)
-	if m.ID.ValueString() != "c-1" || m.Status.ValueString() != "error" || !m.DeletionProtection.ValueBool() {
-		t.Fatalf("expected protected failed cluster, got %+v", m)
+	if m.ID.ValueString() != "c-1" || m.Status.ValueString() != "error" {
+		t.Fatalf("expected failed cluster, got %+v", m)
 	}
 
-	// While tainted, Terraform tries Delete with the original protected state.
-	blocked := fwresource.DeleteResponse{State: create.State}
-	r.Delete(ctx, fwresource.DeleteRequest{State: create.State}, &blocked)
-	if !blocked.Diagnostics.HasError() || f.deleted {
-		t.Fatalf("replacement must be blocked: %v", blocked.Diagnostics)
-	}
-	for _, detail := range []string{create.Diagnostics.Errors()[0].Detail(), blocked.Diagnostics.Errors()[0].Detail()} {
-		for _, step := range []string{"c-1", "terraform untaint", "deletion_protection = false", "deletion_protection = true", "terraform apply -replace"} {
-			if !strings.Contains(detail, step) {
-				t.Errorf("missing %q in recovery instructions: %s", step, detail)
-			}
-		}
-	}
-
-	// After untaint, Terraform can apply a protection-only update in place.
-	m.DeletionProtection = types.BoolValue(false)
-	update := fwresource.UpdateResponse{State: create.State}
-	r.Update(ctx, fwresource.UpdateRequest{State: create.State, Plan: planFrom(t, m)}, &update)
-	if update.Diagnostics.HasError() || !update.State.Raw.Equal(stateFrom(t, m).Raw) || f.deleted {
-		t.Fatalf("expected only protection to change: %v, %v", update.State.Raw, update.Diagnostics)
-	}
-	del := fwresource.DeleteResponse{State: update.State}
-	r.Delete(ctx, fwresource.DeleteRequest{State: update.State}, &del)
-	if del.Diagnostics.HasError() || !f.deleted {
-		t.Fatalf("explicit replacement should now be allowed: %v", del.Diagnostics)
+	detail := create.Diagnostics.Errors()[0].Detail()
+	if !strings.Contains(detail, "c-1") || !strings.Contains(detail, "replace") || f.deleted {
+		t.Fatalf("expected a replacement warning with the cluster ID: %s", detail)
 	}
 }
 
 func createdState() ClusterModel {
 	m := basePlan()
-	m.DeletionProtection = types.BoolValue(false)
 	m.ID = types.StringValue("c-1")
 	m.ExternalID = types.StringValue("ext-1")
 	m.ResourceTag = types.StringValue("tag-1")
@@ -370,6 +341,9 @@ func TestImportFillsRegionAndSizes(t *testing.T) {
 
 func TestSchema(t *testing.T) {
 	s := resourceSchema()
+	if _, ok := s.Attributes["deletion_protection"]; ok {
+		t.Error("cluster deletion policy belongs in Terraform lifecycle")
+	}
 	if d := s.ValidateImplementation(context.Background()); d.HasError() {
 		t.Fatalf("invalid schema: %v", d)
 	}
@@ -408,23 +382,10 @@ func TestMissingStatusSnapshotIsNotADeletedCluster(t *testing.T) {
 	}
 }
 
-func TestDeleteRefusesProtectedCluster(t *testing.T) {
-	f, srv := newFakeAPI(t)
-	r := newTestResource(srv.URL)
-	m := createdState()
-	m.DeletionProtection = types.BoolValue(true)
-
-	resp := fwresource.DeleteResponse{State: stateFrom(t, m)}
-	r.Delete(context.Background(), fwresource.DeleteRequest{State: stateFrom(t, m)}, &resp)
-	if !resp.Diagnostics.HasError() || len(f.requests) != 0 {
-		t.Errorf("delete must fail without an API call: %v, requests %v", resp.Diagnostics, f.requests)
-	}
-}
-
 func TestClusterPlanRejectsImmutableChanges(t *testing.T) {
 	_, srv := newFakeAPI(t)
 	r := newTestResource(srv.URL)
-	state := createdState() // Even with deletion protection off, edits must never replace a cluster.
+	state := createdState()
 	state.S3Storage = &S3StorageModel{
 		DataBucket: types.StringValue("data"), DataPath: types.StringValue("live"),
 		BackupsBucket: types.StringValue("backups"), BackupsPath: types.StringValue("daily"),
@@ -464,7 +425,6 @@ func TestClusterPlanAllowsSupportedChanges(t *testing.T) {
 	plan := state
 	plan.Name = types.StringValue("renamed")
 	plan.IdleTimeoutMinutes = types.Int64Value(0)
-	plan.DeletionProtection = types.BoolValue(true)
 	for _, region := range []string{testRegionID, "eu-west-1", "Ireland"} {
 		plan.RegionID = types.StringValue(region)
 		checkClusterPlan(t, r, state, plan, "")

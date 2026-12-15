@@ -117,7 +117,7 @@ rtree cluster list                               # shows the cluster ID
 terraform import rawtree_cluster.main <cluster-id>
 ```
 
-The import fills the region, the replicas and the sizes from the API. `deletion_protection` is `true` by default, so `terraform destroy` does not delete an imported cluster until you set it to `false`.
+The import fills the region, replicas and sizes from the API. Terraform can delete imported clusters. To block planned deletion and replacement, add [`prevent_destroy`](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy) to the resource lifecycle. The rule only applies while the resource block remains in your configuration.
 
 ## Terraform creates the cluster
 
