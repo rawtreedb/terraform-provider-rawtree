@@ -70,6 +70,8 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 		case "GET /v1/regions":
 			_ = json.NewEncoder(w).Encode(map[string]any{"regions": []any{map[string]any{
 				"id": testRegionID, "name": "Ireland", "cloud_region": "eu-west-1", "deployment_id": "abcd1234", "enabled": true,
+			}, map[string]any{
+				"id": "6f1c1f7e-0000-4000-8000-000000000002", "name": "Virginia", "cloud_region": "us-east-1", "deployment_id": "abcd1235", "enabled": true,
 			}}})
 		case "GET /v1/clusters":
 			_ = json.NewEncoder(w).Encode(map[string]any{"clusters": []any{item}})
@@ -419,19 +421,81 @@ func TestDeleteRefusesProtectedCluster(t *testing.T) {
 	}
 }
 
-func TestRegionAliasDoesNotReplace(t *testing.T) {
+func TestClusterPlanRejectsImmutableChanges(t *testing.T) {
 	_, srv := newFakeAPI(t)
 	r := newTestResource(srv.URL)
-	ctx := context.Background()
+	state := createdState() // Even with deletion protection off, edits must never replace a cluster.
+	state.S3Storage = &S3StorageModel{
+		DataBucket: types.StringValue("data"), DataPath: types.StringValue("live"),
+		BackupsBucket: types.StringValue("backups"), BackupsPath: types.StringValue("daily"),
+		RoleARN: types.StringValue("role"),
+	}
+	for name, edit := range map[string]func(*ClusterModel){
+		"replicas":                  func(m *ClusterModel) { m.Replicas = types.Int64Value(3) },
+		"min_size":                  func(m *ClusterModel) { m.MinSize = types.StringValue("4:16") },
+		"max_size":                  func(m *ClusterModel) { m.MaxSize = types.StringValue("8:32") },
+		"region_id":                 func(m *ClusterModel) { m.RegionID = types.StringValue("us-east-1") },
+		"external_id":               func(m *ClusterModel) { m.ExternalID = types.StringValue("new-id") },
+		"resource_tag":              func(m *ClusterModel) { m.ResourceTag = types.StringValue("new-tag") },
+		"s3_storage":                func(m *ClusterModel) { m.S3Storage = nil },
+		"s3_storage.data_bucket":    func(m *ClusterModel) { m.S3Storage.DataBucket = types.StringValue("new") },
+		"s3_storage.data_path":      func(m *ClusterModel) { m.S3Storage.DataPath = types.StringValue("new") },
+		"s3_storage.backups_bucket": func(m *ClusterModel) { m.S3Storage.BackupsBucket = types.StringValue("new") },
+		"s3_storage.backups_path":   func(m *ClusterModel) { m.S3Storage.BackupsPath = types.StringValue("new") },
+		"s3_storage.role_arn":       func(m *ClusterModel) { m.S3Storage.RoleARN = types.StringValue("new") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := state
+			storage := *state.S3Storage
+			plan.S3Storage = &storage
+			edit(&plan)
+			checkClusterPlan(t, r, state, plan, name)
+			if name == "s3_storage" {
+				checkClusterPlan(t, r, plan, state, name)
+			}
+		})
+	}
+}
 
-	for region, replace := range map[string]bool{"eu-west-1": false, "Ireland": false, "us-east-1": true} {
-		plan := createdState()
+func TestClusterPlanAllowsSupportedChanges(t *testing.T) {
+	_, srv := newFakeAPI(t)
+	r := newTestResource(srv.URL)
+	state := createdState()
+	plan := state
+	plan.Name = types.StringValue("renamed")
+	plan.IdleTimeoutMinutes = types.Int64Value(0)
+	plan.DeletionProtection = types.BoolValue(true)
+	for _, region := range []string{testRegionID, "eu-west-1", "Ireland"} {
 		plan.RegionID = types.StringValue(region)
-		resp := fwresource.ModifyPlanResponse{Plan: planFrom(t, plan)}
-		r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{Plan: planFrom(t, plan), State: stateFrom(t, createdState())}, &resp)
-		if got := len(resp.RequiresReplace) > 0; got != replace {
-			t.Errorf("region_id %q: replace = %v, want %v", region, got, replace)
+		checkClusterPlan(t, r, state, plan, "")
+	}
+
+	// The API omits the role ARN on import. Only the first assignment is allowed.
+	state.S3Storage = &S3StorageModel{DataBucket: types.StringValue("data")}
+	plan = state
+	plan.S3Storage = &S3StorageModel{DataBucket: types.StringValue("data"), RoleARN: types.StringValue("role")}
+	checkClusterPlan(t, r, state, plan, "")
+	plan.S3Storage.DataBucket = types.StringValue("other")
+	checkClusterPlan(t, r, state, plan, "s3_storage.data_bucket")
+}
+
+func checkClusterPlan(t *testing.T, r *ClusterResource, state, plan ClusterModel, rejected string) {
+	t.Helper()
+	req := fwresource.ModifyPlanRequest{Plan: planFrom(t, plan), State: stateFrom(t, state)}
+	resp := fwresource.ModifyPlanResponse{Plan: req.Plan}
+	r.ModifyPlan(context.Background(), req, &resp)
+	if len(resp.RequiresReplace) != 0 {
+		t.Fatalf("unexpected replacement: %v", resp.RequiresReplace)
+	}
+	if rejected == "" {
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected error: %v", resp.Diagnostics)
 		}
+		return
+	}
+	errs := resp.Diagnostics.Errors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Detail(), rejected) {
+		t.Fatalf("expected a plan error for %s, got %v", rejected, resp.Diagnostics)
 	}
 }
 
