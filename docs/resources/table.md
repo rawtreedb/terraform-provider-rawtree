@@ -40,7 +40,7 @@ resource "rawtree_table" "events" {
 
 ### Read-Only
 
-- `id` (String) - `<database>/<table>`, or `<table>` when the database is not known.
+- `id` (String) - `<database>/<table>`.
 - `stored_sorting_key` (String) - Sorting key as the engine stores it.
 - `stored_ttl` (String) - TTL as the engine stores it.
 
@@ -53,10 +53,20 @@ resource "rawtree_table" "events" {
 
 ## Import
 
-Import a table as `<database>/<table>`, or as `<table>` to use the provider database:
+Import a table as `<database>/<table>`. You can use just `<table>` when the provider has a configured `database`. The API key's default database alone is insufficient for import.
 
 ```shell
 terraform import rawtree_table.events analytics/events
 ```
 
-`settings_json` is empty after import; the next apply sends the configured settings. If you import with only `<table>` and no provider `database`, `database` is empty in state; the first value you set is stored without a replacement.
+After import, `settings_json` is empty. The next apply sends the configured settings.
+
+If Terraform reports an ambiguous table identity after an upgrade, verify the original database and table in RawTree. Back up your state, then remove the old state binding and immediately reimport the table using its qualified ID. For example, for `analytics.events` managed as `rawtree_table.events`, run these commands without applying between them.
+
+```shell
+terraform state rm rawtree_table.events
+terraform import rawtree_table.events analytics/events
+terraform plan
+```
+
+Check the plan and the retention settings of any same-named table in the API key's default database. Reimporting does not undo earlier changes.
