@@ -9,11 +9,11 @@ description: |-
 
 Manages a service account in the provider organization. A service account is a non-human identity: a [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/federation_rule) can let a CI job or other workload act as it without a stored API key.
 
-The API has no update endpoint, so changing any argument replaces the service account (and gives it a new `id`).
+Changing only `role` updates the existing account. Its ID, API keys and federation rules stay the same. Changing `name` or `description` replaces the account, even if you also change the role.
 
 ~> **A replacement deletes dependent objects.** When Tinybird RawTree deletes a service account, it also deletes the federation rules and API keys that use it as principal. Terraform creates the rules again with new IDs, so each workload that holds the old `federation_rule_id` stops working.
 
-Requires the provider `access_token` and `organization`, and organization administrator rights. API keys (`rt_...`) cannot manage service accounts. The API accepts only a first-party session token for the deletion: with an OAuth access token, `terraform destroy` and each change that replaces the service account fail with 401.
+Requires the provider `access_token` and `organization`, and organization administrator rights. API keys (`rt_...`) cannot manage service accounts. You can create and list accounts with an OAuth access token. Changing a role or deleting an account requires a first-party session token for an organization administrator. If the role update fails, Terraform reports the error and keeps the account.
 
 ~> **Interactive use only.** This resource needs a user access token, which expires after 15 minutes and which the provider cannot refresh. Run `terraform apply` from a workstation with a new token. API keys and workload federation tokens do not work, so this resource cannot run unattended in CI.
 
@@ -37,7 +37,7 @@ See [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreed
 ### Optional
 
 - `description` (String) - Description, at most 2000 UTF-8 bytes. Changing it forces a new resource.
-- `role` (String) - Stored organization role: `member` (default) or `admin`. Federation and API key permissions are configured separately. Changing it forces a new resource.
+- `role` (String) - Organization role, either `member` (default) or `admin`. You can change the role in place. Federation and API key permissions are configured separately.
 
 ### Read-Only
 
