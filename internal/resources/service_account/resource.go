@@ -2,7 +2,9 @@ package service_account
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 
 	"github.com/google/uuid"
@@ -53,7 +55,7 @@ func resourceSchema() schema.Schema {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a Tinybird RawTree service account in the provider organization. The API has no update endpoint, so any change replaces the service account. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
+		Description: "Manages a Tinybird RawTree service account in the provider organization. Changing the name or description replaces the account. Role changes and deletion require a first-party admin session.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Service account ID. Use it as principal_id in a rawtree_federation_rule.",
@@ -81,12 +83,11 @@ func resourceSchema() schema.Schema {
 				Validators:    []validator.String{stringvalidator.LengthAtMost(2000)},
 			},
 			"role": schema.StringAttribute{
-				Description:   "Stored organization role: member (default) or admin. API key and federation permissions are configured separately.",
-				Optional:      true,
-				Computed:      true,
-				Default:       stringdefault.StaticString("member"),
-				PlanModifiers: replace,
-				Validators:    []validator.String{stringvalidator.OneOf("member", "admin")},
+				Description: "Organization role, either member (default) or admin. Updates preserve the account ID, API keys and federation rules.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString("member"),
+				Validators:  []validator.String{stringvalidator.OneOf("member", "admin")},
 			},
 		},
 	}
@@ -113,7 +114,7 @@ func (r *ServiceAccountResource) Configure(_ context.Context, req resource.Confi
 
 // org returns the SDK client and the organization ID. It prefers the
 // organization stored in state, so a changed provider organization does not
-// point Read or Delete at another organization.
+// redirect requests for an existing account.
 func (r *ServiceAccountResource) org(ctx context.Context, m ServiceAccountModel) (*rawtree.Client, uuid.UUID, error) {
 	sdk, err := r.client.User()
 	if err != nil {
@@ -191,9 +192,43 @@ func (r *ServiceAccountResource) Read(ctx context.Context, req resource.ReadRequ
 	resp.State.RemoveResource(ctx)
 }
 
-func (r *ServiceAccountResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Every configurable attribute requires replacement.
-	resp.Diagnostics.AddError("Update not supported", "rawtree_service_account cannot be updated in place.")
+func (r *ServiceAccountResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state ServiceAccountModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	sdk, orgID, err := r.org(ctx, state)
+	if err != nil {
+		resp.Diagnostics.AddError("Error resolving organization", err.Error())
+		return
+	}
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid service account ID", err.Error())
+		return
+	}
+	role := rawtree.ServiceAccountRole(plan.Role.ValueString())
+	var sa *rawtree.ServiceAccount
+	ur, err := sdk.OrganizationsServiceAccountsUpdateRoleWithResponse(ctx, orgID, id, rawtree.UpdateServiceAccountRole{Role: role})
+	if err == nil {
+		sa, err = client.Result("update service account role", ur.StatusCode(), ur.Body, ur.JSON200)
+	}
+	if err != nil {
+		detail := err.Error()
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
+			detail += " Use a first-party session for an organization administrator to change the role."
+		}
+		resp.Diagnostics.AddError("Error updating service account role", detail)
+		return
+	}
+	if sa.Id != id || sa.OrganizationId != orgID || sa.Role != role {
+		resp.Diagnostics.AddError("Unexpected service account response", "The API did not confirm the requested role for this service account. Refresh the resource before retrying.")
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*sa))...)
 }
 
 func (r *ServiceAccountResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

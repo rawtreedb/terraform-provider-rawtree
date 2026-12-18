@@ -35,7 +35,7 @@ You can set both. Each resource uses only its own credential type: an access tok
 
 The access token must belong to a user who is an organization administrator. A user OAuth access token expires after 15 minutes. `rtree login` stores one as `token` in `~/.config/rtree/config.json` and the CLI refreshes it; the provider does not refresh it, so start `terraform apply` with a new token.
 
-Workload federation tokens (from `https://api.rawtree.com/oauth/token`) are not supported: the API rejects them on the endpoints that these resources use. Thus the access-token resources are for interactive use only: run them from a workstation, not in CI. The deletion of a `rawtree_service_account` also needs a first-party session token; the API rejects an OAuth access token for it.
+Workload federation tokens (from `https://api.rawtree.com/oauth/token`) are not supported: the API rejects them on the endpoints that these resources use. Thus the access-token resources are for interactive use only: run them from a workstation, not in CI. Changing the role of a `rawtree_service_account` or deleting the account requires a first-party session token for an organization administrator.
 
 The provider resolves each value in this order:
 
