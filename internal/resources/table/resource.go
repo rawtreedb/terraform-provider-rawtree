@@ -165,6 +165,10 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 	name := plan.Name.ValueString()
 
 	body := rawtree.CreateTableRequest{Name: name}
+	// An empty database is left out, so the API key's database applies.
+	if database != "" {
+		body.Database.Set(database)
+	}
 	if known(plan.SortingKey) {
 		body.SortingKey.Set(plan.SortingKey.ValueString())
 	}
@@ -181,7 +185,7 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 			body.Settings = &settings
 		}
 	}
-	cr, err := r.client.SDK.TablesCreateWithResponse(ctx, &rawtree.TablesCreateParams{Database: optionalPtr(database)}, body)
+	cr, err := r.client.SDK.TablesCreateWithResponse(ctx, nil, body)
 	if err == nil {
 		err = client.Check("create table", cr.StatusCode(), cr.Body, cr.JSON201 != nil)
 	}

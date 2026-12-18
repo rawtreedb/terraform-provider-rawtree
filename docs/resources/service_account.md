@@ -9,7 +9,7 @@ description: |-
 
 Manages a service account in the provider organization. A service account is a non-human identity: a [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreedb/rawtree/latest/docs/resources/federation_rule) can let a CI job or other workload act as it without a stored API key.
 
-The API has no update endpoint, so changing any argument replaces the service account (and gives it a new `id`).
+A change of `role` updates the service account in place. A change of `name` or `description` replaces it and gives it a new `id`.
 
 ~> **A replacement deletes dependent objects.** When Tinybird RawTree deletes a service account, it also deletes the federation rules and API keys that use it as principal. Terraform creates the rules again with new IDs, so each workload that holds the old `federation_rule_id` stops working.
 
@@ -32,7 +32,7 @@ See [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreed
 
 ### Required
 
-- `name` (String) - Name, unique within the organization. Lowercase letters and digits separated by single hyphens, 1-128 characters. Changing it forces a new resource.
+- `name` (String) - Name, unique within the organization. Lowercase letters and digits separated by single hyphens, 1-128 characters. Can be changed in place (provider 0.7 and later).
 
 ### Optional
 
