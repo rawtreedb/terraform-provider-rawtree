@@ -19,16 +19,22 @@ import (
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
 )
 
-const testRegionID = "6f1c1f7e-0000-4000-8000-000000000001"
+const (
+	testRegionID  = "6f1c1f7e-0000-4000-8000-000000000001"
+	otherRegionID = "6f1c1f7e-0000-4000-8000-000000000002"
+)
 
 type fakeAPI struct {
-	mu       sync.Mutex
-	requests []string
-	bodies   map[string]map[string]any
-	headers  map[string]string
-	polls    int
+	mu           sync.Mutex
+	requests     []string
+	bodies       map[string]map[string]any
+	headers      map[string]string
+	polls        int
+	sharedRegion bool
 	// snapshotLag makes the first status poll return the "snapshot not found" 404.
 	snapshotLag bool
+	expired     bool
+	failed      bool
 	deleted     bool
 }
 
@@ -66,8 +72,14 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 		case "GET /v1/organizations":
 			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []any{map[string]any{"organization_id": "0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11", "name": "acme"}}})
 		case "GET /v1/regions":
+			otherCloud := "us-east-1"
+			if f.sharedRegion {
+				otherCloud = "eu-west-1"
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"regions": []any{map[string]any{
 				"id": testRegionID, "name": "Ireland", "cloud_region": "eu-west-1", "deployment_id": "abcd1234", "enabled": true,
+			}, map[string]any{
+				"id": otherRegionID, "name": "Secondary", "cloud_region": otherCloud, "deployment_id": "abcd1235", "enabled": true,
 			}}})
 		case "GET /v1/clusters":
 			_ = json.NewEncoder(w).Encode(map[string]any{"clusters": []any{item}})
@@ -80,12 +92,19 @@ func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
 				return
 			}
 			f.polls++
+			if f.expired {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized","message":"Token expired."}`))
+				return
+			}
 			if f.snapshotLag && f.polls == 1 {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":"not_found","message":"Cluster status snapshot not found."}`))
 				return
 			}
-			if f.polls > 1 {
+			if f.failed {
+				item["status"] = map[string]any{"phase": "error", "ready": false, "label": "Error", "message": "quota"}
+			} else if f.polls > 1 {
 				item["status"] = map[string]any{"phase": "ready", "ready": true, "label": "Ready"}
 			}
 			_ = json.NewEncoder(w).Encode(item)
@@ -191,36 +210,48 @@ func TestCreateWaitsUntilReady(t *testing.T) {
 	}
 }
 
-func TestCreateFailsOnErrorPhase(t *testing.T) {
-	pollInterval = time.Millisecond
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// The SDK decodes the organization and cluster lookups, so they need a JSON content type.
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/organizations":
-			_, _ = w.Write([]byte(`{"organizations":[{"organization_id":"0b0e6a1c-6f0b-4c53-9d5e-3f0e3f6f7a11","name":"acme"}]}`))
-		case "/v1/regions":
-			_, _ = w.Write([]byte(`{"regions":[{"id":"` + testRegionID + `","name":"Ireland","cloud_region":"eu-west-1","deployment_id":"abcd1234","enabled":true}]}`))
-		default:
-			_, _ = w.Write([]byte(`{"id":"c-1","name":"analytics","created_at":"x","status":{"phase":"error","ready":false,"label":"Error","message":"quota"},"idle_timeout_minutes":60}`))
-		}
-	}))
-	defer srv.Close()
+func TestCreateKeepsClusterAfterPollFailure(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeAPI(t)
+	f.expired = true
 	r := newTestResource(srv.URL)
-	resp := fwresource.CreateResponse{State: emptyState()}
-	r.Create(context.Background(), fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &resp)
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("expected an error")
+	create := fwresource.CreateResponse{State: emptyState()}
+	r.Create(ctx, fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &create)
+	if create.Diagnostics.HasError() || create.Diagnostics.WarningsCount() != 1 {
+		t.Fatalf("a failed observation must warn without tainting the cluster: %v", create.Diagnostics)
 	}
-	// The cluster ID is kept so Terraform taints the resource instead of orphaning it.
-	if m := stateModel(t, resp.State); m.ID.ValueString() != "c-1" {
-		t.Errorf("expected ID in state, got %+v", m)
+	f.expired = false
+	read := fwresource.ReadResponse{State: create.State}
+	r.Read(ctx, fwresource.ReadRequest{State: create.State}, &read)
+	m := stateModel(t, read.State)
+	if read.Diagnostics.HasError() || m.ID.ValueString() != "c-1" || m.Status.ValueString() != "ready" {
+		t.Fatalf("expected the original cluster after refresh: %+v, %v", m, read.Diagnostics)
+	}
+}
+
+func TestCreateKeepsIDOnProvisioningError(t *testing.T) {
+	ctx := context.Background()
+	f, srv := newFakeAPI(t)
+	f.failed = true
+	r := newTestResource(srv.URL)
+	create := fwresource.CreateResponse{State: emptyState()}
+	r.Create(ctx, fwresource.CreateRequest{Plan: planFrom(t, basePlan())}, &create)
+	if !create.Diagnostics.HasError() || !strings.Contains(create.Diagnostics.Errors()[0].Detail(), "quota") {
+		t.Fatalf("expected provisioning error: %v", create.Diagnostics)
+	}
+	m := stateModel(t, create.State)
+	if m.ID.ValueString() != "c-1" || m.Status.ValueString() != "error" {
+		t.Fatalf("expected failed cluster, got %+v", m)
+	}
+
+	detail := create.Diagnostics.Errors()[0].Detail()
+	if !strings.Contains(detail, "c-1") || !strings.Contains(detail, "replace") || f.deleted {
+		t.Fatalf("expected a replacement warning with the cluster ID: %s", detail)
 	}
 }
 
 func createdState() ClusterModel {
 	m := basePlan()
-	m.DeletionProtection = types.BoolValue(false)
 	m.ID = types.StringValue("c-1")
 	m.ExternalID = types.StringValue("ext-1")
 	m.ResourceTag = types.StringValue("tag-1")
@@ -318,6 +349,9 @@ func TestImportFillsRegionAndSizes(t *testing.T) {
 
 func TestSchema(t *testing.T) {
 	s := resourceSchema()
+	if _, ok := s.Attributes["deletion_protection"]; ok {
+		t.Error("cluster deletion policy belongs in Terraform lifecycle")
+	}
 	if d := s.ValidateImplementation(context.Background()); d.HasError() {
 		t.Fatalf("invalid schema: %v", d)
 	}
@@ -356,32 +390,93 @@ func TestMissingStatusSnapshotIsNotADeletedCluster(t *testing.T) {
 	}
 }
 
-func TestDeleteRefusesProtectedCluster(t *testing.T) {
-	f, srv := newFakeAPI(t)
+func TestClusterPlanRejectsImmutableChanges(t *testing.T) {
+	_, srv := newFakeAPI(t)
 	r := newTestResource(srv.URL)
-	m := createdState()
-	m.DeletionProtection = types.BoolValue(true)
-
-	resp := fwresource.DeleteResponse{State: stateFrom(t, m)}
-	r.Delete(context.Background(), fwresource.DeleteRequest{State: stateFrom(t, m)}, &resp)
-	if !resp.Diagnostics.HasError() || len(f.requests) != 0 {
-		t.Errorf("delete must fail without an API call: %v, requests %v", resp.Diagnostics, f.requests)
+	state := createdState()
+	state.S3Storage = &S3StorageModel{
+		DataBucket: types.StringValue("data"), DataPath: types.StringValue("live"),
+		BackupsBucket: types.StringValue("backups"), BackupsPath: types.StringValue("daily"),
+		RoleARN: types.StringValue("role"),
+	}
+	for name, edit := range map[string]func(*ClusterModel){
+		"replicas":                  func(m *ClusterModel) { m.Replicas = types.Int64Value(3) },
+		"min_size":                  func(m *ClusterModel) { m.MinSize = types.StringValue("4:16") },
+		"max_size":                  func(m *ClusterModel) { m.MaxSize = types.StringValue("8:32") },
+		"region_id":                 func(m *ClusterModel) { m.RegionID = types.StringValue("us-east-1") },
+		"external_id":               func(m *ClusterModel) { m.ExternalID = types.StringValue("new-id") },
+		"resource_tag":              func(m *ClusterModel) { m.ResourceTag = types.StringValue("new-tag") },
+		"s3_storage":                func(m *ClusterModel) { m.S3Storage = nil },
+		"s3_storage.data_bucket":    func(m *ClusterModel) { m.S3Storage.DataBucket = types.StringValue("new") },
+		"s3_storage.data_path":      func(m *ClusterModel) { m.S3Storage.DataPath = types.StringValue("new") },
+		"s3_storage.backups_bucket": func(m *ClusterModel) { m.S3Storage.BackupsBucket = types.StringValue("new") },
+		"s3_storage.backups_path":   func(m *ClusterModel) { m.S3Storage.BackupsPath = types.StringValue("new") },
+		"s3_storage.role_arn":       func(m *ClusterModel) { m.S3Storage.RoleARN = types.StringValue("new") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := state
+			storage := *state.S3Storage
+			plan.S3Storage = &storage
+			edit(&plan)
+			checkClusterPlan(t, r, state, plan, name)
+			if name == "s3_storage" {
+				checkClusterPlan(t, r, plan, state, name)
+			}
+		})
 	}
 }
 
-func TestRegionAliasDoesNotReplace(t *testing.T) {
+func TestClusterPlanResolvesStoredAliasByDeployment(t *testing.T) {
+	f, srv := newFakeAPI(t)
+	f.sharedRegion = true
+	r := newTestResource(srv.URL)
+	state := createdState()
+	state.RegionID = types.StringValue("eu-west-1")
+	plan := state
+	plan.RegionID = types.StringValue(testRegionID)
+	checkClusterPlan(t, r, state, plan, "")
+	plan.RegionID = types.StringValue(otherRegionID)
+	checkClusterPlan(t, r, state, plan, "region_id")
+}
+
+func TestClusterPlanAllowsSupportedChanges(t *testing.T) {
 	_, srv := newFakeAPI(t)
 	r := newTestResource(srv.URL)
-	ctx := context.Background()
-
-	for region, replace := range map[string]bool{"eu-west-1": false, "Ireland": false, "us-east-1": true} {
-		plan := createdState()
+	state := createdState()
+	plan := state
+	plan.Name = types.StringValue("renamed")
+	plan.IdleTimeoutMinutes = types.Int64Value(0)
+	for _, region := range []string{testRegionID, "eu-west-1", "Ireland"} {
 		plan.RegionID = types.StringValue(region)
-		resp := fwresource.ModifyPlanResponse{Plan: planFrom(t, plan)}
-		r.ModifyPlan(ctx, fwresource.ModifyPlanRequest{Plan: planFrom(t, plan), State: stateFrom(t, createdState())}, &resp)
-		if got := len(resp.RequiresReplace) > 0; got != replace {
-			t.Errorf("region_id %q: replace = %v, want %v", region, got, replace)
+		checkClusterPlan(t, r, state, plan, "")
+	}
+
+	// The API omits the role ARN on import. Only the first assignment is allowed.
+	state.S3Storage = &S3StorageModel{DataBucket: types.StringValue("data")}
+	plan = state
+	plan.S3Storage = &S3StorageModel{DataBucket: types.StringValue("data"), RoleARN: types.StringValue("role")}
+	checkClusterPlan(t, r, state, plan, "")
+	plan.S3Storage.DataBucket = types.StringValue("other")
+	checkClusterPlan(t, r, state, plan, "s3_storage.data_bucket")
+}
+
+func checkClusterPlan(t *testing.T, r *ClusterResource, state, plan ClusterModel, rejected string) {
+	t.Helper()
+	req := fwresource.ModifyPlanRequest{Plan: planFrom(t, plan), State: stateFrom(t, state)}
+	resp := fwresource.ModifyPlanResponse{Plan: req.Plan}
+	r.ModifyPlan(context.Background(), req, &resp)
+	if len(resp.RequiresReplace) != 0 {
+		t.Fatalf("unexpected replacement: %v", resp.RequiresReplace)
+	}
+	if rejected == "" {
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("unexpected error: %v", resp.Diagnostics)
 		}
+		return
+	}
+	errs := resp.Diagnostics.Errors()
+	if len(errs) != 1 || !strings.Contains(errs[0].Detail(), rejected) {
+		t.Fatalf("expected a plan error for %s, got %v", rejected, resp.Diagnostics)
 	}
 }
 

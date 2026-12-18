@@ -14,12 +14,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/objectvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -59,7 +58,6 @@ type ClusterModel struct {
 	MinSize            types.String    `tfsdk:"min_size"`
 	MaxSize            types.String    `tfsdk:"max_size"`
 	IdleTimeoutMinutes types.Int64     `tfsdk:"idle_timeout_minutes"`
-	DeletionProtection types.Bool      `tfsdk:"deletion_protection"`
 	S3Storage          *S3StorageModel `tfsdk:"s3_storage"`
 	ExternalID         types.String    `tfsdk:"external_id"`
 	ResourceTag        types.String    `tfsdk:"resource_tag"`
@@ -87,9 +85,7 @@ func (r *ClusterResource) Metadata(_ context.Context, req resource.MetadataReque
 }
 
 func resourceSchema() schema.Schema {
-	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
-	replaceKeep := []planmodifier.String{stringplanmodifier.RequiresReplace(), stringplanmodifier.UseStateForUnknown()}
 	sizeValidators := []validator.String{stringvalidator.RegexMatches(sizePattern, "must be CPU_CORES:MEMORY_GIB, for example 2:8")}
 	return schema.Schema{
 		Description: "Manages a dedicated Tinybird RawTree cluster in the provider organization. Creation waits until the cluster is ready (up to 30 minutes). Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
@@ -104,26 +100,24 @@ func resourceSchema() schema.Schema {
 				Required:    true,
 			},
 			"region_id": schema.StringAttribute{
-				Description: "Region to create the cluster in: its ID from `rtree cluster regions`, or its name or cloud region when only one region has it. A change to a different region forces a new resource.",
+				Description: "Region to create the cluster in: its ID from `rtree cluster regions`, or its name or cloud region when only one region has it. The region cannot change after creation.",
 				Required:    true,
 			},
 			"replicas": schema.Int64Attribute{
-				Description:   "Number of replicas.",
-				Required:      true,
-				PlanModifiers: []planmodifier.Int64{int64planmodifier.RequiresReplace()},
+				Description: "Number of replicas. Cannot change after creation.",
+				Required:    true,
 			},
 			"min_size": schema.StringAttribute{
-				Description:   "Initial and minimum size per replica as CPU_CORES:MEMORY_GIB, for example 2:8. `rtree cluster sizes` lists the valid sizes.",
-				Required:      true,
-				Validators:    sizeValidators,
-				PlanModifiers: replace,
+				Description: "Initial and minimum size per replica as CPU_CORES:MEMORY_GIB, for example 2:8. `rtree cluster sizes` lists the valid sizes. Cannot change after creation.",
+				Required:    true,
+				Validators:  sizeValidators,
 			},
 			"max_size": schema.StringAttribute{
-				Description:   "Maximum autoscaling size per replica as CPU_CORES:MEMORY_GIB. Defaults to min_size.",
+				Description:   "Maximum autoscaling size per replica as CPU_CORES:MEMORY_GIB. Defaults to min_size. Cannot change after creation.",
 				Optional:      true,
 				Computed:      true,
 				Validators:    sizeValidators,
-				PlanModifiers: replaceKeep,
+				PlanModifiers: keep,
 			},
 			"idle_timeout_minutes": schema.Int64Attribute{
 				Description:   "Minutes without activity before the cluster pauses automatically: 0 disables idling, else 15 to 43200 (30 days). Defaults to the API default. Can be changed in place.",
@@ -132,69 +126,49 @@ func resourceSchema() schema.Schema {
 				Validators:    []validator.Int64{int64validator.Any(int64validator.OneOf(0), int64validator.Between(15, 43200))},
 				PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 			},
-			"deletion_protection": schema.BoolAttribute{
-				Description: "When true (the default), Terraform refuses to delete the cluster. This also blocks a replacement. Set it to false and apply before you destroy the cluster.",
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(true),
-			},
 			"s3_storage": schema.SingleNestedAttribute{
-				Description: "Customer-owned S3 storage. Omit for RawTree-managed storage. Requires external_id. A change to the buckets or paths forces a new resource.",
+				Description: "Customer-owned S3 storage. Omit for RawTree-managed storage. Requires external_id. Storage settings cannot change after creation.",
 				Optional:    true,
 				// The API does not generate an external ID for customer storage.
 				Validators: []validator.Object{objectvalidator.AlsoRequires(path.MatchRoot("external_id"))},
-				// Nested modifiers do not run when the block is added or removed.
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplaceIf(
-					func(_ context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
-						resp.RequiresReplace = req.PlanValue.IsNull() != req.StateValue.IsNull()
-					}, "Replaces the cluster when s3_storage is added or removed.", "Replaces the cluster when s3_storage is added or removed.")},
 				Attributes: map[string]schema.Attribute{
 					"data_bucket": schema.StringAttribute{
-						Description:   "S3 bucket for cluster data.",
-						Required:      true,
-						PlanModifiers: replace,
+						Description: "S3 bucket for cluster data.",
+						Required:    true,
 					},
 					"data_path": schema.StringAttribute{
-						Description:   "Path prefix in the data bucket.",
-						Optional:      true,
-						Computed:      true,
-						Default:       stringdefault.StaticString(""),
-						PlanModifiers: replace,
+						Description: "Path prefix in the data bucket.",
+						Optional:    true,
+						Computed:    true,
+						Default:     stringdefault.StaticString(""),
 					},
 					"backups_bucket": schema.StringAttribute{
-						Description:   "S3 bucket for backups.",
-						Required:      true,
-						PlanModifiers: replace,
+						Description: "S3 bucket for backups.",
+						Required:    true,
 					},
 					"backups_path": schema.StringAttribute{
-						Description:   "Path prefix in the backups bucket.",
-						Optional:      true,
-						Computed:      true,
-						Default:       stringdefault.StaticString(""),
-						PlanModifiers: replace,
+						Description: "Path prefix in the backups bucket.",
+						Optional:    true,
+						Computed:    true,
+						Default:     stringdefault.StaticString(""),
 					},
 					"role_arn": schema.StringAttribute{
-						Description: "IAM role ARN that RawTree assumes to access the buckets. A change forces a new resource, except after import, when the API does not return it.",
+						Description: "IAM role ARN that RawTree assumes to access the buckets. Set this on the first apply after import. It cannot change once set.",
 						Required:    true,
-						// The API never returns role_arn: null in state means an import, not a change.
-						PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplaceIf(
-							func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-								resp.RequiresReplace = !req.StateValue.IsNull()
-							}, "Replaces the cluster when role_arn changes.", "Replaces the cluster when role_arn changes.")},
 					},
 				},
 			},
 			"external_id": schema.StringAttribute{
-				Description:   "External ID that RawTree sends when it assumes the S3 storage role. Required with s3_storage, else generated when omitted.",
+				Description:   "External ID that RawTree sends when it assumes the S3 storage role. Required with s3_storage, else generated when omitted. Cannot change after creation.",
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: replaceKeep,
+				PlanModifiers: keep,
 			},
 			"resource_tag": schema.StringAttribute{
-				Description:   "Value of the rawtree.com/cluster AWS resource tag. Generated when omitted.",
+				Description:   "Value of the rawtree.com/cluster AWS resource tag. Generated when omitted. Cannot change after creation.",
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: replaceKeep,
+				PlanModifiers: keep,
 			},
 			"status": schema.StringAttribute{
 				Description:   "Lifecycle phase, for example ready, stopped or provisioning.",
@@ -244,30 +218,96 @@ func (r *ClusterResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = c
 }
 
-// ModifyPlan replaces the cluster only when region_id selects a different region.
-// The ID, the name and the cloud region of one region are the same placement.
+// The cluster API only updates the name and idle timeout. Reject other edits
+// before Terraform can plan a replacement that would destroy the cluster data.
 func (r *ClusterResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || r.client == nil {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
 		return
 	}
-	var plan, state types.String
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("region_id"), &plan)...)
-	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("region_id"), &state)...)
-	if resp.Diagnostics.HasError() || plan.IsUnknown() || plan.Equal(state) {
+	var plan, state types.Object
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	planned, err := r.region(ctx, plan.ValueString())
-	if errors.Is(err, errAmbiguousRegion) {
-		// A replacement plan would hide the real problem until the create fails.
-		resp.Diagnostics.AddAttributeError(path.Root("region_id"), "Ambiguous region", err.Error())
-		return
+	reject := func(p path.Path) {
+		resp.Diagnostics.AddAttributeError(p, "Cluster setting cannot change",
+			fmt.Sprintf("RawTree cannot change %s on an existing cluster. Restore the original value or define a separate cluster.", p))
 	}
-	if err == nil {
-		if current, err := r.region(ctx, state.ValueString()); err == nil && planned.ID == current.ID {
-			return
+	check := func(p path.Path, next, old attr.Value) {
+		if !next.IsUnknown() && !next.Equal(old) {
+			reject(p)
 		}
 	}
-	resp.RequiresReplace = append(resp.RequiresReplace, path.Root("region_id"))
+	next, old := plan.Attributes(), state.Attributes()
+	for _, name := range []string{"replicas", "min_size", "max_size", "external_id", "resource_tag"} {
+		check(path.Root(name), next[name], old[name])
+	}
+
+	storage := path.Root("s3_storage")
+	var plannedStorage, currentStorage types.Object
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, storage, &plannedStorage)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, storage, &currentStorage)...)
+	if !plannedStorage.IsUnknown() && !plannedStorage.Equal(currentStorage) {
+		if plannedStorage.IsNull() || currentStorage.IsNull() {
+			reject(storage)
+		} else {
+			before := currentStorage.Attributes()
+			for name, value := range plannedStorage.Attributes() {
+				// RawTree omits the role ARN on import. Record it on the first apply.
+				if name == "role_arn" && before[name].IsNull() {
+					continue
+				}
+				check(storage.AtName(name), value, before[name])
+			}
+		}
+	}
+
+	// A region ID, name and cloud region can all select the same placement.
+	region := path.Root("region_id")
+	var plannedRegion, currentRegion types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, region, &plannedRegion)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, region, &currentRegion)...)
+	if resp.Diagnostics.HasError() || plannedRegion.IsUnknown() || plannedRegion.Equal(currentRegion) {
+		return
+	}
+	if r.client == nil {
+		reject(region)
+		return
+	}
+	regions, err := r.client.Regions(ctx)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(region, "Cannot list cluster regions", err.Error())
+		return
+	}
+	planned, err := pickRegion(regions, plannedRegion.ValueString(), r.client.Organization)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(region, "Cannot resolve cluster region", err.Error())
+		return
+	}
+	// A stored alias can become ambiguous when another deployment opens.
+	// Use the cluster's recorded placement instead of resolving that alias again.
+	if uuid.Validate(currentRegion.ValueString()) == nil {
+		if planned.ID != currentRegion.ValueString() {
+			reject(region)
+		}
+		return
+	}
+	if !old["deployment_id"].IsNull() && !old["cloud_region"].IsNull() {
+		dep := planned.Deployment()
+		if dep == nil || !old["deployment_id"].Equal(types.StringValue(dep.ID)) || !old["cloud_region"].Equal(types.StringValue(dep.Region)) {
+			reject(region)
+		}
+		return
+	}
+	current, err := pickRegion(regions, currentRegion.ValueString(), r.client.Organization)
+	if err != nil {
+		resp.Diagnostics.AddAttributeError(region, "Cannot resolve current cluster region", err.Error())
+		return
+	}
+	if planned.ID != current.ID {
+		reject(region)
+	}
 }
 
 func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -343,22 +383,33 @@ func (r *ClusterResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 	applyItem(&plan, created)
-	// Save the ID before waiting, so a failed wait leaves a tainted resource instead of an orphan.
+	// The API has created the cluster. Keep its ID even if polling fails.
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	ready, err := r.waitReady(ctx, routeOf(created, dep), created.Id)
-	if err != nil {
-		// The cluster is tainted and has no data: let the replacement delete it.
-		plan.DeletionProtection = types.BoolValue(false)
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-		resp.Diagnostics.AddError("Error waiting for cluster to become ready", err.Error())
+	item := created
+	if !item.Status.Ready && item.Status.Phase != "error" {
+		item, err = r.waitReady(ctx, routeOf(created, dep), created.Id)
+	}
+	if clusterGone(err) {
+		resp.Diagnostics.AddError("Cluster disappeared during provisioning", err.Error())
 		return
 	}
-	applyItem(&plan, ready)
+	if err != nil {
+		// A create error taints the cluster and schedules replacement. A failed
+		// status check cannot tell us whether provisioning failed.
+		resp.Diagnostics.AddWarning("Cluster readiness unconfirmed",
+			fmt.Sprintf("RawTree created cluster %s. Terraform could not confirm readiness (%v). Check the cluster status before using it and run terraform plan to refresh it.", created.Id, err))
+		return
+	}
+	applyItem(&plan, item)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if item.Status.Phase == "error" {
+		resp.Diagnostics.AddError("Cluster provisioning failed",
+			fmt.Sprintf("Cluster %s reported an error. %s\n\nTerraform may replace this cluster on the next apply. Verify its status in RawTree and review the plan before retrying.", item.Id, item.Status.Message.GetOrEmpty()))
+	}
 }
 
 func (r *ClusterResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -447,13 +498,6 @@ func (r *ClusterResource) Delete(ctx context.Context, req resource.DeleteRequest
 	var state ClusterModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
-		return
-	}
-
-	// Null (an import that was not applied) counts as protected.
-	if state.DeletionProtection.IsNull() || state.DeletionProtection.ValueBool() {
-		resp.Diagnostics.AddAttributeError(path.Root("deletion_protection"), "Cluster is protected from deletion",
-			"The deletion of a cluster destroys its data. Set `deletion_protection = false`, run `terraform apply`, then try again.")
 		return
 	}
 
@@ -581,7 +625,7 @@ func (r *ClusterResource) get(ctx context.Context, dep *client.Deployment, id st
 	return client.Result("read cluster", gr.StatusCode(), gr.Body, gr.JSON200)
 }
 
-// waitReady polls the cluster until it is ready, fails or createTimeout passes.
+// waitReady returns the observed ready or error phase. An error means the outcome is unknown.
 func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment, id string) (*rawtree.ClusterItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
@@ -593,14 +637,8 @@ func (r *ClusterResource) waitReady(ctx context.Context, dep *client.Deployment,
 		case statusPending(err):
 		case err != nil:
 			return nil, err
-		case item.Status.Ready:
+		case item.Status.Ready || item.Status.Phase == "error":
 			return item, nil
-		case item.Status.Phase == "error":
-			msg := string(item.Status.Phase)
-			if m := client.Value(item.Status.Message); m != nil {
-				msg += ": " + *m
-			}
-			return nil, fmt.Errorf("cluster %s failed to provision (%s)", id, msg)
 		default:
 			phase = string(item.Status.Phase)
 		}
@@ -651,7 +689,7 @@ func applyItem(m *ClusterModel, item *rawtree.ClusterItem) {
 		m.ResourceTag = nullIfUnknown(m.ResourceTag)
 	}
 	if s := client.Value(item.S3Storage); s != nil {
-		// The API lowercases buckets and trims slashes from paths: a kept spelling prevents a replacement.
+		// The API lowercases buckets and trims slashes from paths: keep the original spelling to avoid a spurious diff.
 		prev := m.S3Storage
 		if prev == nil {
 			prev = &S3StorageModel{}
@@ -672,7 +710,7 @@ func applyItem(m *ClusterModel, item *rawtree.ClusterItem) {
 }
 
 // importItem fills replicas and sizes only when state has none. Resources
-// reported by a stopped or scaling cluster must not force a replacement.
+// reported by a stopped or scaling cluster can differ from the configured sizes.
 func importItem(m *ClusterModel, item *rawtree.ClusterItem) {
 	res := client.Value(item.Resources)
 	if res == nil {
