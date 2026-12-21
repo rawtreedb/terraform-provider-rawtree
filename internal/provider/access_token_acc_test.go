@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/acctest"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/rawtreedb/terraform-provider-rawtree/internal/client"
@@ -30,11 +31,12 @@ func accAccessTokenEnv(t *testing.T) {
 
 // accOrganizationConfig declares a service account, a federation issuer and a
 // rule that joins them. The rule goes into the cluster from RAWTREE_CLUSTER.
-func accOrganizationConfig(name, description string, enabled bool) string {
+func accOrganizationConfig(name, description, role string, enabled bool) string {
 	return fmt.Sprintf(`
 resource "rawtree_service_account" "test" {
   name        = %[1]q
   description = %[2]q
+  role        = %[5]q
 }
 
 resource "rawtree_federation_issuer" "test" {
@@ -56,7 +58,7 @@ resource "rawtree_federation_rule" "test" {
   database          = %[3]q
   enabled           = %[4]t
 }
-`, name, description, os.Getenv("RAWTREE_DATABASE"), enabled)
+`, name, description, os.Getenv("RAWTREE_DATABASE"), enabled, role)
 }
 
 func TestAccOrganizationResources(t *testing.T) {
@@ -68,7 +70,7 @@ func TestAccOrganizationResources(t *testing.T) {
 		ProtoV6ProviderFactories: TestAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: accOrganizationConfig(name, "first", true),
+				Config: accOrganizationConfig(name, "first", "member", true),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("rawtree_service_account.test", "role", "member"),
 					resource.TestCheckResourceAttr("rawtree_federation_issuer.test", "jwks_source", "discovery"),
@@ -76,16 +78,25 @@ func TestAccOrganizationResources(t *testing.T) {
 					resource.TestCheckResourceAttrPair("rawtree_federation_rule.test", "principal_id", "rawtree_service_account.test", "id"),
 				),
 			},
-			// The service account has no update endpoint, so this step replaces
-			// it. The issuer and the rule update in place.
+			// A new description replaces the service account. The issuer and
+			// the rule update in place.
 			{
-				Config: accOrganizationConfig(name, "second", false),
+				Config: accOrganizationConfig(name, "second", "member", false),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("rawtree_service_account.test", "description", "second"),
 					resource.TestCheckResourceAttr("rawtree_federation_issuer.test", "description", "second"),
 					resource.TestCheckResourceAttr("rawtree_federation_rule.test", "enabled", "false"),
 					resource.TestCheckResourceAttrPair("rawtree_federation_rule.test", "principal_id", "rawtree_service_account.test", "id"),
 				),
+			},
+			// A new role updates the service account in place, so the rule stays.
+			{
+				Config: accOrganizationConfig(name, "second", "admin", false),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("rawtree_service_account.test", plancheck.ResourceActionUpdate),
+					plancheck.ExpectResourceAction("rawtree_federation_rule.test", plancheck.ResourceActionNoop),
+				}},
+				Check: resource.TestCheckResourceAttr("rawtree_service_account.test", "role", "admin"),
 			},
 			{ResourceName: "rawtree_service_account.test", ImportState: true, ImportStateVerify: true},
 			{ResourceName: "rawtree_federation_issuer.test", ImportState: true, ImportStateVerify: true},

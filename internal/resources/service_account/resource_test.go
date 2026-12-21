@@ -145,3 +145,33 @@ func TestDelete(t *testing.T) {
 		t.Fatal("DELETE not sent")
 	}
 }
+
+func TestUpdateRoleInPlace(t *testing.T) {
+	r := newServer(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodPatch || req.URL.Path != "/v1/organizations/"+orgID+"/service-accounts/22222222-2222-2222-2222-222222222221" {
+			t.Fatalf("unexpected request %s %s", req.Method, req.URL.Path)
+		}
+		var body map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		if len(body) != 1 || body["role"] != "admin" {
+			t.Errorf("unexpected body %v", body)
+		}
+		_, _ = w.Write([]byte(`{"id":"22222222-2222-2222-2222-222222222221","organization_id":"` + orgID + `","name":"ci-deployer","role":"admin"}`))
+	})
+	saved := map[string]tftypes.Value{
+		"id": str("22222222-2222-2222-2222-222222222221"), "organization_id": str(orgID), "name": str("ci-deployer"), "role": str("member"),
+	}
+	state := tfsdk.State{Schema: resourceSchema(), Raw: rawObject(saved)}
+	saved["role"] = str("admin")
+	plan := tfsdk.Plan{Schema: resourceSchema(), Raw: rawObject(saved)}
+	resp := &resource.UpdateResponse{State: state}
+	r.Update(context.Background(), resource.UpdateRequest{Plan: plan, State: state}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("update: %v", resp.Diagnostics)
+	}
+	var got ServiceAccountModel
+	resp.State.Get(context.Background(), &got)
+	if got.Role.ValueString() != "admin" || got.ID.ValueString() != "22222222-2222-2222-2222-222222222221" {
+		t.Errorf("unexpected state %+v", got)
+	}
+}

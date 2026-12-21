@@ -61,6 +61,9 @@ func (f *fakeAPI) handler(t *testing.T) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		db := r.URL.Query().Get("database")
+		if s, ok := c.Body["database"].(string); ok && r.Method == http.MethodPost {
+			db = s
+		}
 		if db == "" {
 			db = "key_db"
 		}
@@ -152,7 +155,7 @@ func TestCreateUsesProviderDatabase(t *testing.T) {
 	state := createTable(t, r, s, newPlan())
 
 	create := api.calls[0]
-	if create.Query != "database=analytics" || create.Body["sorting_key"] != "region,timestamp" || create.Body["ttl"] != "timestamp + INTERVAL 30 DAY" {
+	if create.Query != "" || create.Body["database"] != "analytics" || create.Body["sorting_key"] != "region,timestamp" || create.Body["ttl"] != "timestamp + INTERVAL 30 DAY" {
 		t.Errorf("unexpected create call: %+v", create)
 	}
 	if create.Body["settings"].(map[string]any)["index_granularity"] != float64(8192) {
