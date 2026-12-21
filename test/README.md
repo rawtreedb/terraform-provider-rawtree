@@ -10,7 +10,7 @@ This directory contains everything needed to run acceptance tests for the RawTre
 
 ## 0. Without an AWS account: Floci
 
-`test/floci.sh` runs the WAF and CloudFront acceptance tests against [Floci](https://github.com/floci-io/floci), a local AWS emulator. It needs Docker, the AWS CLI, Go and Terraform, and no AWS or RawTree account. CI runs it on each pull request. It takes about 2 minutes.
+`test/floci.sh` runs the WAF, CloudFront and Supabase CDC acceptance tests against [Floci](https://github.com/floci-io/floci), a local AWS emulator. It needs Docker, the AWS CLI, Go and Terraform, and no AWS or RawTree account. CI runs it on each pull request. It takes about 3 minutes.
 
 ```sh
 test/floci.sh        # add -v for the name of each test

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs the WAF and CloudFront acceptance tests against Floci, a local AWS emulator.
+# Runs the acceptance tests of the AWS ingestion resources (WAF, CloudFront, Supabase CDC)
+# against Floci, a local AWS emulator.
 # Needs Docker, the AWS CLI, Go and Terraform. No AWS account and no RawTree account.
 # The end-to-end data tests are not included: they need real traffic and a real RawTree API.
 set -e
@@ -32,9 +33,14 @@ RAWTREE_TEST_WAF_WEB_ACL_ARN_2=$(web_acl acc-test-2)
 RAWTREE_TEST_CF_DISTRIBUTION_ID=$(distribution acc-test-1)
 RAWTREE_TEST_CF_DISTRIBUTION_ID_2=$(distribution acc-test-2)
 export RAWTREE_TEST_WAF_WEB_ACL_ARN RAWTREE_TEST_WAF_WEB_ACL_ARN_2 RAWTREE_TEST_CF_DISTRIBUTION_ID RAWTREE_TEST_CF_DISTRIBUTION_ID_2
+vpc=$(aws ec2 create-vpc --cidr-block 10.0.0.0/16 --query Vpc.VpcId --output text)
+RAWTREE_TEST_SUPABASE_SUBNETS=$(aws ec2 create-subnet --vpc-id "$vpc" --cidr-block 10.0.1.0/24 --query Subnet.SubnetId --output text)
+# Not a real database: the Supabase tests check only the AWS resources of the worker.
+export RAWTREE_TEST_SUPABASE_SUBNETS RAWTREE_TEST_SUPABASE_DATABASE_URL='postgres://postgres:not-a-real-password@db.invalid:5432/postgres'
+export RAWTREE_ORG=floci RAWTREE_PROJECT=floci
 # These tests do not call the RawTree API. Firehose accepts only an https endpoint URL.
 export RAWTREE_API_KEY=rt_floci_test RAWTREE_API_URL=https://rawtree.invalid
 
 cd "$(dirname "$0")/.."
-TF_ACC=1 go test -timeout 30m -run 'TestAcc(Waf|Cloudfront)Ingestion_(basic|custom|update|change)' \
-  ./internal/resources/waf_ingestion/ ./internal/resources/cloudfront_ingestion/ "$@"
+TF_ACC=1 go test -timeout 30m -run 'TestAcc(Waf|Cloudfront|SupabaseCDC)Ingestion_(basic|custom|update|change|adopts)' \
+  ./internal/resources/waf_ingestion/ ./internal/resources/cloudfront_ingestion/ ./internal/resources/supabase_cdc_ingestion/ "$@"
