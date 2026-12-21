@@ -53,7 +53,7 @@ func resourceSchema() schema.Schema {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	return schema.Schema{
-		Description: "Manages a Tinybird RawTree service account in the provider organization. The API has no update endpoint, so any change replaces the service account. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
+		Description: "Manages a Tinybird RawTree service account in the provider organization. A change of role updates the service account in place. A change of name or description replaces it. Interactive use only: requires a user access token, which expires after 15 minutes and does not work in CI.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "Service account ID. Use it as principal_id in a rawtree_federation_rule.",
@@ -81,12 +81,11 @@ func resourceSchema() schema.Schema {
 				Validators:    []validator.String{stringvalidator.LengthAtMost(2000)},
 			},
 			"role": schema.StringAttribute{
-				Description:   "Stored organization role: member (default) or admin. API key and federation permissions are configured separately.",
-				Optional:      true,
-				Computed:      true,
-				Default:       stringdefault.StaticString("member"),
-				PlanModifiers: replace,
-				Validators:    []validator.String{stringvalidator.OneOf("member", "admin")},
+				Description: "Stored organization role: member (default) or admin. API key and federation permissions are configured separately.",
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString("member"),
+				Validators:  []validator.String{stringvalidator.OneOf("member", "admin")},
 			},
 		},
 	}
@@ -191,9 +190,35 @@ func (r *ServiceAccountResource) Read(ctx context.Context, req resource.ReadRequ
 	resp.State.RemoveResource(ctx)
 }
 
-func (r *ServiceAccountResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	// Every configurable attribute requires replacement.
-	resp.Diagnostics.AddError("Update not supported", "rawtree_service_account cannot be updated in place.")
+// Update changes the role, the only attribute that the API can update.
+func (r *ServiceAccountResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state ServiceAccountModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	sdk, orgID, err := r.org(ctx, state)
+	if err != nil {
+		resp.Diagnostics.AddError("Error resolving organization", err.Error())
+		return
+	}
+	id, err := uuid.Parse(state.ID.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid service account ID", err.Error())
+		return
+	}
+	var sa *rawtree.ServiceAccount
+	body := rawtree.UpdateServiceAccountRole{Role: rawtree.ServiceAccountRole(plan.Role.ValueString())}
+	ur, err := sdk.OrganizationsServiceAccountsUpdateRoleWithResponse(ctx, orgID, id, body)
+	if err == nil {
+		sa, err = client.Result("update service account role", ur.StatusCode(), ur.Body, ur.JSON200)
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Error updating service account role", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*sa))...)
 }
 
 func (r *ServiceAccountResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

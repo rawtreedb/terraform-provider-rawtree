@@ -22,10 +22,13 @@ func TestResourceSchema(t *testing.T) {
 			t.Errorf("%s should be computed", attr)
 		}
 	}
-	// No update endpoint: every configurable attribute forces replacement.
-	for _, attr := range []string{"name", "description", "role"} {
+	// The API updates only the role: name and description force replacement.
+	for _, attr := range []string{"name", "description"} {
 		if len(s.Attributes[attr].(schema.StringAttribute).PlanModifiers) == 0 {
 			t.Errorf("%s should require replacement", attr)
 		}
+	}
+	if len(s.Attributes["role"].(schema.StringAttribute).PlanModifiers) != 0 {
+		t.Error("role should update in place")
 	}
 }
