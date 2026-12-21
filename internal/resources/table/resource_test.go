@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	fwschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -275,6 +276,26 @@ func TestUpdateRejectsTTLRemoval(t *testing.T) {
 	}
 }
 
+func TestUpdateRejectsDatabaseChange(t *testing.T) {
+	ctx := context.Background()
+	r, api, s := setup(t, "analytics")
+	state := createTable(t, r, s, newPlan())
+	api.calls = nil
+	plan := tfsdk.Plan(state)
+	var m TableModel
+	state.Get(ctx, &m)
+	m.Database = types.StringValue("other")
+	m.TTL = types.StringValue("timestamp + INTERVAL 1 DAY")
+	if d := plan.Set(ctx, &m); d.HasError() {
+		t.Fatal(d)
+	}
+	resp := &resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, resp)
+	if !resp.Diagnostics.HasError() || len(api.calls) != 0 {
+		t.Fatalf("database change must fail before any request: %v, calls %+v", resp.Diagnostics, api.calls)
+	}
+}
+
 func TestUpdateRejectsEmptySortingKey(t *testing.T) {
 	ctx := context.Background()
 	r, api, s := setup(t, "analytics")
@@ -323,6 +344,84 @@ func TestImportState(t *testing.T) {
 		resp.State.Get(ctx, &got)
 		if got.Database.ValueString() != want[0] || got.ID.ValueString() != want[1] || got.Name.ValueString() != "events" {
 			t.Errorf("import %q: %+v", id, got)
+		}
+	}
+}
+
+func TestImportedTableTTLUsesOriginalDatabase(t *testing.T) {
+	ctx := context.Background()
+	r, api, s := setup(t, "analytics")
+	imported := resource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: nullRaw(s)}}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "events"}, &imported)
+	if imported.Diagnostics.HasError() {
+		t.Fatal(imported.Diagnostics)
+	}
+	r.client.Database = "other"
+	read := resource.ReadResponse{State: imported.State}
+	r.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+	if read.Diagnostics.HasError() {
+		t.Fatal(read.Diagnostics)
+	}
+	plan := tfsdk.Plan(read.State)
+	if d := plan.SetAttribute(ctx, path.Root("ttl"), "timestamp + INTERVAL 1 DAY"); d.HasError() {
+		t.Fatal(d)
+	}
+	update := resource.UpdateResponse{State: read.State}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: read.State}, &update)
+	if update.Diagnostics.HasError() {
+		t.Fatal(update.Diagnostics)
+	}
+	patches := 0
+	for _, c := range api.calls {
+		if c.Query != "database=analytics" {
+			t.Fatalf("wrong database after import: %+v", c)
+		}
+		if c.Method == http.MethodPatch && c.Body["ttl"] != nil {
+			patches++
+		}
+	}
+	if patches != 1 {
+		t.Fatalf("expected one TTL update, got %+v", api.calls)
+	}
+}
+
+func TestImportRequiresKnownDatabase(t *testing.T) {
+	r, _, s := setup(t, "")
+	for _, id := range []string{"events", "/events", "analytics/", "a/b/events", " /events", "analytics/ "} {
+		resp := &resource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: nullRaw(s)}}
+		r.ImportState(context.Background(), resource.ImportStateRequest{ID: id}, resp)
+		if !resp.Diagnostics.HasError() || !resp.State.Raw.IsNull() {
+			t.Errorf("accepted ambiguous import %q", id)
+		}
+	}
+}
+
+func TestLegacyImportCannotTargetAnotherDatabase(t *testing.T) {
+	ctx := context.Background()
+	r, api, s := setup(t, "analytics")
+	// Older providers could save a bare ID, even after setting database.
+	for _, db := range []types.String{types.StringNull(), types.StringValue("analytics")} {
+		m := TableModel{ID: types.StringValue("events"), Name: types.StringValue("events"), Database: db}
+		state := tfsdk.State{Schema: s, Raw: nullRaw(s)}
+		if d := state.Set(ctx, &m); d.HasError() {
+			t.Fatal(d)
+		}
+		m.Database = types.StringValue("analytics")
+		m.TTL = types.StringValue("timestamp + INTERVAL 1 DAY")
+		plan := tfsdk.Plan{Schema: s, Raw: nullRaw(s)}
+		if d := plan.Set(ctx, &m); d.HasError() {
+			t.Fatal(d)
+		}
+		modify := resource.ModifyPlanResponse{Plan: plan}
+		r.ModifyPlan(ctx, resource.ModifyPlanRequest{Plan: plan, State: state}, &modify)
+		read := resource.ReadResponse{State: state}
+		r.Read(ctx, resource.ReadRequest{State: state}, &read)
+		update := resource.UpdateResponse{State: state}
+		r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, &update)
+		del := resource.DeleteResponse{State: state}
+		r.Delete(ctx, resource.DeleteRequest{State: state}, &del)
+		if !modify.Diagnostics.HasError() || !read.Diagnostics.HasError() || !update.Diagnostics.HasError() || !del.Diagnostics.HasError() || len(api.calls) != 0 {
+			t.Fatalf("unsafe state with database %v must fail before any request: %+v", db, api.calls)
 		}
 	}
 }

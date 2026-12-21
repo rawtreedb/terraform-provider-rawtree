@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -64,7 +65,7 @@ func resourceSchema() schema.Schema {
 		Description: "Manages a Tinybird RawTree table. Columns are created from ingested data.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
-				Description:   "`<database>/<table>`, or `<table>` when the database is not known.",
+				Description:   "`<database>/<table>`.",
 				Computed:      true,
 				PlanModifiers: keep,
 			},
@@ -73,10 +74,7 @@ func resourceSchema() schema.Schema {
 				Optional:    true,
 				Computed:    true,
 				PlanModifiers: []planmodifier.String{
-					// Null in state is an import without a database: the first value must not drop the table.
-					stringplanmodifier.RequiresReplaceIf(func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
-						resp.RequiresReplace = !req.StateValue.IsNull()
-					}, "Replaces the table when the database changes.", "Replaces the table when the database changes."),
+					stringplanmodifier.RequiresReplace(),
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
@@ -140,6 +138,7 @@ func (r *TableResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	var plan, state TableModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(state.validateIdentity()...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -198,7 +197,11 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if out.Database != "" {
 		database = out.Database
 	}
-	plan.Database = optionalString(database)
+	if !validTableIdentity(database, name) {
+		resp.Diagnostics.AddError("Unknown table identity", "The API created the table but the provider could not determine a qualified ID. Verify the database and import the table as <database>/<table>.")
+		return
+	}
+	plan.Database = types.StringValue(database)
 	plan.ID = types.StringValue(tableID(database, name))
 	applyMutation(&plan, out.SortingKey, client.Value(out.Ttl))
 	// Set the state now so a failed settings call does not orphan the table.
@@ -216,6 +219,7 @@ func (r *TableResource) Create(ctx context.Context, req resource.CreateRequest, 
 func (r *TableResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state TableModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(state.validateIdentity()...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -259,7 +263,12 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	var plan, state TableModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(state.validateIdentity()...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !plan.Database.Equal(state.Database) || !plan.Name.Equal(state.Name) {
+		resp.Diagnostics.AddError("Table identity changed", "An in-place update must target the same database and table as the existing resource.")
 		return
 	}
 	database := state.Database.ValueString()
@@ -347,6 +356,7 @@ func (r *TableResource) Update(ctx context.Context, req resource.UpdateRequest, 
 func (r *TableResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state TableModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(state.validateIdentity()...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -371,12 +381,12 @@ func (r *TableResource) ImportState(ctx context.Context, req resource.ImportStat
 			database = r.client.Database
 		}
 	}
-	if name == "" {
-		resp.Diagnostics.AddError("Invalid import ID", "Expected `<database>/<table>` or `<table>`.")
+	if !validTableIdentity(database, name) {
+		resp.Diagnostics.AddError("Invalid table import ID", "Use <database>/<table>. A bare table name requires a provider database.")
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), tableID(database, name))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("database"), optionalString(database))...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("database"), database)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("name"), name)...)
 }
 
@@ -493,10 +503,22 @@ func optionalPtr(database string) *string {
 }
 
 func tableID(database, name string) string {
-	if database == "" {
-		return name
-	}
 	return database + "/" + name
+}
+
+func validTableIdentity(database, name string) bool {
+	return strings.TrimSpace(database) != "" && strings.TrimSpace(name) != "" &&
+		!strings.Contains(database, "/") && !strings.Contains(name, "/")
+}
+
+// Older imports could leave a bare ID even after an update recorded a different database.
+func (m TableModel) validateIdentity() diag.Diagnostics {
+	var diags diag.Diagnostics
+	db, name := m.Database.ValueString(), m.Name.ValueString()
+	if !validTableIdentity(db, name) || m.ID.ValueString() != tableID(db, name) {
+		diags.AddError("Ambiguous table identity", "Verify the original database and table. Remove only the Terraform state binding and import the table again as <database>/<table>.")
+	}
+	return diags
 }
 
 func known(v interface {
@@ -504,13 +526,6 @@ func known(v interface {
 	IsUnknown() bool
 }) bool {
 	return !v.IsNull() && !v.IsUnknown()
-}
-
-func optionalString(s string) types.String {
-	if s == "" {
-		return types.StringNull()
-	}
-	return types.StringValue(s)
 }
 
 // equalPtr compares a stored state value with an API value; both may be null.
