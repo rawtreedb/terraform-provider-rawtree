@@ -8,6 +8,16 @@ This directory contains everything needed to run acceptance tests for the RawTre
 - RawTree account with an API key
 - Go 1.26+, Terraform 1.0+
 
+## 0. Without an AWS account: Floci
+
+`test/floci.sh` runs the WAF and CloudFront acceptance tests against [Floci](https://github.com/floci-io/floci), a local AWS emulator. It needs Docker, the AWS CLI, Go and Terraform, and no AWS or RawTree account. CI runs it on each pull request. It takes about 2 minutes.
+
+```sh
+test/floci.sh        # add -v for the name of each test
+```
+
+The end-to-end data tests are not part of it: they need real traffic and a real RawTree API. For those, use the steps below.
+
 ## 1. Create the test infrastructure
 
 ```sh
