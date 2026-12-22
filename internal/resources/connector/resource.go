@@ -363,7 +363,7 @@ func (r *Resource[M, P]) Delete(ctx context.Context, req resource.DeleteRequest,
 		dr, err = sdk.ConnectorsDelete(ctx, base.ID.ValueString(), nil, route)
 		pending = err == nil && dr.StatusCode == http.StatusAccepted
 		err = client.Discard("delete connector", dr, err)
-		if !(pending || client.IsAPIError(err, http.StatusServiceUnavailable, connectorDeleting)) || time.Now().After(deadline) || ctx.Err() != nil {
+		if !pending && !client.IsAPIError(err, http.StatusServiceUnavailable, connectorDeleting) || time.Now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		time.Sleep(iamRetry)
