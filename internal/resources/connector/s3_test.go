@@ -165,3 +165,17 @@ func TestDeleteWaitsForS3Retirement(t *testing.T) {
 		t.Errorf("expected 3 deletes and no error, got %d calls, %v", len(*calls), resp.Diagnostics)
 	}
 }
+
+func TestDeleteFailsWhenStillDeleting(t *testing.T) {
+	calls, url := newFakeAPI(t, s3Item, http.StatusOK)
+	h := newHarness[S3Model](t, NewS3Resource(), url)
+	saved := h.create(s3Plan(), s3Plan())
+	*calls = nil
+	iamRetry, deleteWait, pendingDeletes = 0, 0, 1
+	t.Cleanup(func() { iamRetry, deleteWait, pendingDeletes = 5*time.Second, 10*time.Minute, 0 })
+	resp := fwresource.DeleteResponse{State: h.state(saved)}
+	h.r.Delete(context.Background(), fwresource.DeleteRequest{State: h.state(saved)}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("expected an error when the connector is still deleting after the wait")
+	}
+}
