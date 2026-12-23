@@ -133,6 +133,8 @@ var (
 func main() {
 	port := flag.Int("port", 9876, "listen port")
 	accessKey := flag.String("access-key", "", "expected X-Amz-Firehose-Access-Key value (empty = skip validation)")
+	tlsCert := flag.String("tls-cert", "", "certificate file; with -tls-key, the stub serves HTTPS")
+	tlsKey := flag.String("tls-key", "", "key file for -tls-cert")
 	flag.Parse()
 
 	s := newStore()
@@ -177,6 +179,9 @@ func main() {
 		log.Printf("  access-key validation: enabled")
 	} else {
 		log.Printf("  access-key validation: disabled (any key accepted)")
+	}
+	if *tlsCert != "" {
+		log.Fatal(http.ListenAndServeTLS(addr, *tlsCert, *tlsKey, mux))
 	}
 	log.Fatal(http.ListenAndServe(addr, mux))
 }

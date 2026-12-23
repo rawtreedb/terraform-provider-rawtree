@@ -16,6 +16,8 @@ This directory contains everything needed to run acceptance tests for the RawTre
 test/floci.sh        # add -v for the name of each test
 ```
 
+It also needs `openssl`. The delivery test puts records into a WAF delivery stream and waits for them at `test/firehose-stub`, which takes the place of the RawTree API.
+
 The end-to-end data tests are not part of it: they need real traffic and a real RawTree API. For those, use the steps below.
 
 ## 1. Create the test infrastructure
