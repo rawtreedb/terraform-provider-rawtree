@@ -37,7 +37,7 @@ See [`rawtree_federation_rule`](https://registry.terraform.io/providers/rawtreed
 ### Optional
 
 - `description` (String) - Description, at most 2000 UTF-8 bytes. Changing it forces a new resource.
-- `role` (String) - Stored organization role: `member` (default) or `admin`. Federation and API key permissions are configured separately. Can be changed in place (provider 0.7 and later). The change also moves the assigned organization role between `Contributor` and `Organization Admin`. A custom organization role stays assigned.
+- `role` (String) - Stored organization role: `member` (default) or `admin`. Federation and API key permissions are configured separately. Can be changed in place (provider 0.7 and later). The organization role assigned to the account in RawTree does not change.
 
 ### Read-Only
 
