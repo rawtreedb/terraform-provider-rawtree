@@ -3,9 +3,8 @@
 ## Unreleased
 
 - **Breaking change.** `rawtree_cluster` no longer accepts `deletion_protection` or blocks deletion by default. Remove the argument before upgrading. To block deletion and replacement while the resource remains in configuration, use Terraform's [`prevent_destroy`](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#prevent_destroy). Review the plan before applying.
-- `rawtree_cluster` now rejects changes to sizing, region and storage settings. Only `name` and `idle_timeout_minutes` can change in place. If a readiness check fails after creation, the provider keeps the cluster ID and warns when the status is uncertain.
-
 - Fix: the delete of a connector waits until the API removes it. The API now answers 202 while the connector stops its imports, and the provider stopped at the first answer.
+- `rawtree_cluster` now rejects changes to sizing, region and storage settings. Only `name` and `idle_timeout_minutes` can change in place. If a readiness check fails after creation, the provider keeps the cluster ID and warns when the status is uncertain.
 
 ## 0.6.1 (2026-12-14)
 
