@@ -322,6 +322,44 @@ resource "rawtree_waf_ingestion" "test" {
 	return cfg
 }
 
+// TestAccWafIngestion_delivery puts records into the delivery stream and waits
+// for them at RAWTREE_API_URL. It needs no WAF traffic, so it also runs against
+// Floci and test/firehose-stub.
+func TestAccWafIngestion_delivery(t *testing.T) {
+	webACLARN := os.Getenv("RAWTREE_TEST_WAF_WEB_ACL_ARN")
+	tableName := fmt.Sprintf("acc_test_waf_%s", acctest.RandString(8))
+	const records = 3
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: provider.TestAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckWafIngestionDestroy,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccWafIngestionConfig(tableName, webACLARN, 1, 60, ""),
+				Check: func(s *terraform.State) error {
+					ctx := context.Background()
+					awsCfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(testRegion))
+					if err != nil {
+						return fmt.Errorf("loading AWS config: %w", err)
+					}
+					name := s.RootModule().Resources["rawtree_waf_ingestion.test"].Primary.Attributes["firehose_name"]
+					for i := 0; i < records; i++ {
+						_, err := firehose.NewFromConfig(awsCfg).PutRecord(ctx, &firehose.PutRecordInput{
+							DeliveryStreamName: aws.String(name),
+							Record:             &fhtypes.Record{Data: []byte(fmt.Sprintf("{\"n\":%d}\n", i))},
+						})
+						if err != nil {
+							return fmt.Errorf("putting record %d into Firehose %s: %w", i, name, err)
+						}
+					}
+					return testAccWaitForRawtreeData(tableName, records, 10*time.Minute)
+				},
+			},
+		},
+	})
+}
+
 // ---------------------------------------------------------------------------
 // End-to-end data validation test
 // ---------------------------------------------------------------------------
