@@ -44,7 +44,7 @@ const (
 )
 
 // failCreates is the number of creates that the fake API refuses with an IAM
-// error, and pendingDeletes the number of deletes that it answers with 503.
+// error, and pendingDeletes the number of deletes that it answers as pending.
 var failCreates, pendingDeletes int
 
 func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
@@ -90,8 +90,14 @@ func newFakeAPI(t *testing.T, item string, getStatus int) (*[]call, string) {
 		case "DELETE /v1/connectors/conn-1":
 			if pendingDeletes > 0 {
 				pendingDeletes--
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`{"error":"service_unavailable","message":"The S3 connector is deleting."}`))
+				// The current API answers 202, the API before change #2819 answers 503.
+				if pendingDeletes%2 == 1 {
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(`{"deleted":false}`))
+				} else {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"error":"service_unavailable","message":"The S3 connector is deleting."}`))
+				}
 				return
 			}
 			_, _ = w.Write([]byte(`{"deleted":true}`))

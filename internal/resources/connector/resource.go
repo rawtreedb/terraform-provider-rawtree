@@ -354,17 +354,23 @@ func (r *Resource[M, P]) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 	base := P(&state).base()
 	sdk, route, err := r.client.ClusterClient(ctx, base.Cluster.ValueString())
-	// An S3 connector stops its imports before the API deletes it, and the API
-	// returns 503 until then. Another DELETE is safe: it repeats the same work.
+	// A connector can stop its imports before the API deletes it. Until then the
+	// API returns 202, or 503 before API change #2819. Another DELETE is safe: it
+	// repeats the same work.
+	pending := false
 	for deadline := time.Now().Add(deleteWait); err == nil; {
 		var dr *http.Response
 		dr, err = sdk.ConnectorsDelete(ctx, base.ID.ValueString(), nil, route)
+		pending = err == nil && dr.StatusCode == http.StatusAccepted
 		err = client.Discard("delete connector", dr, err)
-		if !client.IsAPIError(err, http.StatusServiceUnavailable, connectorDeleting) || time.Now().After(deadline) || ctx.Err() != nil {
+		if !pending && !client.IsAPIError(err, http.StatusServiceUnavailable, connectorDeleting) || time.Now().After(deadline) || ctx.Err() != nil {
 			break
 		}
 		time.Sleep(iamRetry)
 		err = nil
+	}
+	if pending {
+		err = fmt.Errorf("delete connector: the connector is still deleting after %s", deleteWait)
 	}
 	if err != nil && !client.IsAPIError(err, http.StatusNotFound, connectorNotFound) {
 		resp.Diagnostics.AddError("Error deleting connector", err.Error())
@@ -386,10 +392,10 @@ func (r *Resource[M, P]) ImportState(ctx context.Context, req resource.ImportSta
 const iamPropagation = "IAM changes can take a few seconds to propagate"
 
 // The create retries the IAM errors every iamRetry, for at most iamWait. The
-// delete of an S3 connector retries for at most deleteWait.
+// delete retries for at most deleteWait.
 var iamWait, deleteWait, iamRetry = 2 * time.Minute, 10 * time.Minute, 5 * time.Second
 
-// connectorDeleting is the API message while an S3 connector stops its imports.
+// connectorDeleting is the 503 message of the API before change #2819.
 const connectorDeleting = "The S3 connector is deleting."
 
 // connectorNotFound is the API message for a missing connector.
