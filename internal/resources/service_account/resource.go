@@ -167,12 +167,7 @@ func (r *ServiceAccountResource) Read(ctx context.Context, req resource.ReadRequ
 		resp.Diagnostics.AddError("Error resolving organization", err.Error())
 		return
 	}
-	// The API has no GET by ID: list and find.
-	var list *[]rawtree.ServiceAccount
-	lr, err := sdk.OrganizationsServiceAccountsListWithResponse(ctx, orgID)
-	if err == nil {
-		list, err = client.Result("list service accounts", lr.StatusCode(), lr.Body, lr.JSON200)
-	}
+	sa, err := find(ctx, sdk, orgID, state.ID.ValueString())
 	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)
@@ -181,13 +176,74 @@ func (r *ServiceAccountResource) Read(ctx context.Context, req resource.ReadRequ
 		resp.Diagnostics.AddError("Error reading service accounts", err.Error())
 		return
 	}
+	if sa == nil {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, toModel(*sa))...)
+}
+
+// find returns the service account with this ID, or nil. The API has no GET by ID.
+func find(ctx context.Context, sdk *rawtree.Client, orgID uuid.UUID, id string) (*rawtree.ServiceAccount, error) {
+	lr, err := sdk.OrganizationsServiceAccountsListWithResponse(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := client.Result("list service accounts", lr.StatusCode(), lr.Body, lr.JSON200)
+	if err != nil {
+		return nil, err
+	}
 	for _, sa := range *list {
-		if sa.Id.String() == state.ID.ValueString() {
-			resp.Diagnostics.Append(resp.State.Set(ctx, toModel(sa))...)
-			return
+		if sa.Id.String() == id {
+			return &sa, nil
 		}
 	}
-	resp.State.RemoveResource(ctx)
+	return nil, nil
+}
+
+// presetRoles has the predefined organization role that the API assigns to a
+// new service account for each role.
+var presetRoles = map[string]string{"member": "Contributor", "admin": "Organization Admin"}
+
+// assignPreset moves the assigned organization role (role_id) from the preset
+// of the current role to the preset of the new role, because the PATCH of role
+// does not change it. A custom role or a missing assignment stays.
+func assignPreset(ctx context.Context, sdk *rawtree.Client, orgID, id uuid.UUID, role string) error {
+	sa, err := find(ctx, sdk, orgID, id.String())
+	if err != nil || sa == nil {
+		return err
+	}
+	assigned := client.Value(sa.RoleId)
+	if assigned == nil {
+		return nil
+	}
+	lr, err := sdk.OrganizationsRolesListWithResponse(ctx, orgID)
+	if err != nil {
+		return err
+	}
+	list, err := client.Result("list organization roles", lr.StatusCode(), lr.Body, lr.JSON200)
+	if err != nil {
+		return err
+	}
+	presets := map[string]uuid.UUID{}
+	for _, r := range list.Roles {
+		if r.Predefined {
+			presets[r.Name] = r.Id
+		}
+	}
+	if *assigned != presets[presetRoles[string(sa.Role)]] {
+		return nil
+	}
+	target, ok := presets[presetRoles[role]]
+	if !ok {
+		return fmt.Errorf("the organization has no predefined role %q", presetRoles[role])
+	}
+	ar, err := sdk.OrganizationsRolesAssign(ctx, orgID, rawtree.RoleAssignment{
+		TargetType: rawtree.AssignmentTargetServiceAccount,
+		TargetId:   id,
+		RoleId:     target,
+	})
+	return client.Discard("assign organization role", ar, err)
 }
 
 // Update changes the role, the only attribute that the API can update.
@@ -206,6 +262,12 @@ func (r *ServiceAccountResource) Update(ctx context.Context, req resource.Update
 	id, err := uuid.Parse(state.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid service account ID", err.Error())
+		return
+	}
+	// The assignment goes first. If it fails, role does not change, so the next
+	// plan still shows the change.
+	if err := assignPreset(ctx, sdk, orgID, id, plan.Role.ValueString()); err != nil {
+		resp.Diagnostics.AddError("Error updating service account role", err.Error())
 		return
 	}
 	var sa *rawtree.ServiceAccount
